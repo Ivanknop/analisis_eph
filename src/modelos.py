@@ -348,6 +348,11 @@ def perdida(y: pd.Series, prediccion: np.ndarray, objetivo_modelado: str) -> flo
     return float(np.mean((yv - pv) ** 2))
 
 
+# Técnicas del bloque A' (`tecnicas.py`): nombre -> (ajustar(train_fold, configuracion, peso), predecir(modelo, pares)).
+# Las registra `tecnicas` al importarse, para no importar ese módulo desde acá.
+TECNICAS_EXTRA: dict[str, tuple] = {}
+
+
 @dataclass
 class ModeloAjustado:
     """Modelo de un fold con todo lo necesario para predecir y el registro del ajuste."""
@@ -419,6 +424,8 @@ def entrenar_fold(train_fold: pd.DataFrame, configuracion: Configuracion, fuerza
     if configuracion.tecnica == "decil_ratio":
         modelo = va.ajustar_linea_base(train_fold, objetivo, "decil_ratio", variable)
         return ModeloAjustado("decil_ratio", objetivo, columnas, modelo, info={"n_final": len(train_fold)})
+    if configuracion.tecnica in TECNICAS_EXTRA:
+        return TECNICAS_EXTRA[configuracion.tecnica][0](train_fold, configuracion, peso)
     mascara_es, mascara_val, anio_validacion = particion_validacion_interna(train_fold, variable)
     info = {"anio_validacion": anio_validacion, "n_es": int(mascara_es.sum()), "n_validacion": int(mascara_val.sum()),
             "n_final": len(train_fold)}
@@ -475,6 +482,8 @@ def predecir(modelo: ModeloAjustado, pares: pd.DataFrame) -> pd.Series:
     """Predicción de `modelo` sobre `pares`: variación o probabilidad de `pobre_th`."""
     if modelo.tecnica == "decil_ratio":
         return va.predecir_linea_base(modelo.estimador, pares)
+    if modelo.tecnica in TECNICAS_EXTRA:
+        return TECNICAS_EXTRA[modelo.tecnica][1](modelo, pares)
     if modelo.tecnica == "gradient_boosting":
         x = preparar_x_gb(pares, modelo.columnas)
         # Con semillas, el promedio de las K predicciones (probabilidades o variaciones).
@@ -604,10 +613,10 @@ def correr_configuracion(pares: pd.DataFrame, folds: list[int], configuracion: C
                          notebook_origen: str, rehacer: bool = False,
                          fuerzas: dict[int, float] | None = None,
                          pesos_externos: dict[int, pd.Series] | None = None,
-                         guardar_modelo: bool = False) -> pd.DataFrame:
+                         guardar_modelo: bool = False, compacto: bool = False) -> pd.DataFrame:
     """Entrena y escribe en `raiz` cada fold de `folds` (con pesos de `peso_train_fold`
     y, si `guardar_modelo`, el booster), salteando los completos salvo `rehacer`.
-    Una fila por fold con el registro del ajuste."""
+    `compacto`: float32 y zstd. Una fila por fold con el registro del ajuste."""
     configuracion_id = id_configuracion(configuracion)
     directorio = directorio_configuracion(raiz, configuracion, configuracion_id)
     if rehacer and directorio.exists():
@@ -637,7 +646,10 @@ def correr_configuracion(pares: pd.DataFrame, folds: list[int], configuracion: C
             if modelo is None:
                 filas.append({**base, "omitido": "sin_validacion_interna", "reanudado": False})
                 continue
-            tabla = tabla_predicciones(test, train, predecir(modelo, test), configuracion, anio)
+            t_prediccion = time.time()
+            prediccion = predecir(modelo, test)
+            modelo.info["segundos_prediccion"] = time.time() - t_prediccion
+            tabla = tabla_predicciones(test, train, prediccion, configuracion, anio)
         except va.FugaHoldoutError:
             raise
         except Exception as error:
@@ -646,7 +658,12 @@ def correr_configuracion(pares: pd.DataFrame, folds: list[int], configuracion: C
         va.verificar_predicciones_fuera_de_muestra(tabla)
         ruta = ruta_fold(directorio, anio)
         ruta.parent.mkdir(parents=True, exist_ok=True)
-        tabla.to_parquet(ruta, index=False)
+        if compacto:
+            # Reglas de disco de los bloques A', B y E (`decisiones.md`); las capas de A–D quedan en double/snappy.
+            tabla.astype({"prediccion": "float32", "y_observado": "float32"}).to_parquet(ruta, index=False,
+                                                                                       compression="zstd")
+        else:
+            tabla.to_parquet(ruta, index=False)
         if not estado_git:
             estado_git = va.estado_arbol_git(repo)
         resumen = {}
