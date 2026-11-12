@@ -1,0 +1,16 @@
+{
+  "anio_validacion": 2016,
+  "n_es": 168216,
+  "n_validacion": 13524,
+  "n_final": 181740,
+  "mejor_iteracion": 567,
+  "n_iteraciones_final": 613,
+  "perdida_validacion": 0.19216694416826072,
+  "segundos": 12.54352593421936,
+  "fraccion_historica_train": 0.9255860019808517,
+  "n_test_limpio": 19304,
+  "n_test_imputados": 0,
+  "commit_git": "c2a6482",
+  "arbol_sucio": true,
+  "hash_diff": "79c731d91515d432"
+}

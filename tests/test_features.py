@@ -6,7 +6,7 @@ import pytest
 
 from features import (
     CATALOGO_FEATURES, InsumosTrimestre, armonizar_pares, catalogo_como_tabla, construir_features_trimestre,
-    construir_matriz_X, decil_ponderado, nombres_prohibidos, reporte_na,
+    ROLES_CANDIDATOS_BLOQUE_D, construir_matriz_X, decil_ponderado, na_sello_era, nombres_prohibidos, reporte_na,
 )
 from trayectoria_distancia import mediana_ponderada
 
@@ -106,8 +106,27 @@ def insumos() -> InsumosTrimestre:
         panel_previos=pd.concat([_panel((ANIO, 1), (ANIO, TRIMESTRE), 1, ["v0", "v1", "v9"], n_altas=1),
                                  _panel((2017, 2), (ANIO, TRIMESTRE), 4, ["v2", "v9"])], ignore_index=True),
         individual_previo={(ANIO, 1): _individual(1), (2017, 2): _individual(2)},
-        contexto_aglomerado=contexto,
+        contexto_aglomerado=contexto, variables_hogar=_variables_hogar(),
     )
+
+
+def _variables_hogar() -> pd.DataFrame:
+    """Salida tipo `no_respuesta_modelo.variables_hogar`: v0 asalariado con PP07G 9 (regular),
+    v1 asalariado completo, v2 cuenta propia, v3 inactivo, v4 desocupado con CAT_OCUP 3."""
+    return pd.DataFrame({
+        "CODUSU": HOGARES, "NRO_HOGAR": 1, "AGLOMERADO": 2,
+        "ESTADO_jefe": [1, 1, 1, 3, 2, 1], "CAT_OCUP_jefe": [3, 3, 2, 0, 3, 1],
+        "rama_jefe": ["industria", "comercio", "construccion", None, None, "salud"],
+        "cno_caracter_jefe": [10, 30, 50, np.nan, 20, 40], "cno_jerarquia_jefe": [3, 3, 3, np.nan, 3, 0],
+        "cno_tecnologia_jefe": [1, 3, 3, np.nan, 1, 1], "cno_calificacion_jefe": [4, 3, 3, np.nan, 4, 1],
+        "cobertura_jefe": ["obra_social", "sin_cobertura", "publica", "obra_social", None, "prepaga"],
+        "n_sin_cobertura": [0, 2, 1, 0, 1, 0],
+        "PP07G1_jefe": [1, 1, np.nan, np.nan, 1, np.nan], "PP07G2_jefe": [9, 1, np.nan, np.nan, 1, np.nan],
+        "PP07G3_jefe": [1, 2, np.nan, np.nan, 1, np.nan], "PP07G4_jefe": [1, 1, np.nan, np.nan, 1, np.nan],
+        "PP07K_jefe": [1, 9, np.nan, np.nan, 1, np.nan], "PP04A_jefe": [2, 1, 9, np.nan, 2, 2],
+        "PP04C_jefe": [5, 99, 1, np.nan, 3, 12], "CAT_INAC_jefe": [0, 0, 0, 1, 0, 0],
+        "n_jubilados": [0, 0, 0, 1, 0, 0], "ambientes_por_persona": [1.0, 0.5, 1.5, 2.0, 1.0, 3.0],
+    })
 
 
 def _columnas_catalogo(features):
@@ -223,7 +242,7 @@ def _perturbar_futuro(ins: InsumosTrimestre, semilla: int) -> InsumosTrimestre:
         individual=ins.individual, pares_previos=pd.concat([ins.pares_previos, futuro], ignore_index=True),
         panel_previos=pd.concat([ins.panel_previos, futuro_panel], ignore_index=True),
         individual_previo={**ins.individual_previo, (ANIO, 3): _individual(99)},
-        contexto_aglomerado=ins.contexto_aglomerado)
+        contexto_aglomerado=ins.contexto_aglomerado, variables_hogar=ins.variables_hogar)
 
 
 def test_perturbar_t_mas_h_no_cambia_ninguna_feature(insumos):
@@ -313,3 +332,68 @@ def test_reporte_na_contexto_con_pares_que_terminan_en_t_es_dato(insumos):
     reporte = reporte_na(construir_features_trimestre(insumos)).set_index("feature")
     assert reporte.loc["gini_ipcf_aglo_t", "pct_na_dato_todos"] == 100.0
     assert reporte.loc["gini_ipcf_aglo_t", "pct_na_estructural_todos"] == 0.0
+
+
+def test_bloque_ampliado_armoniza_y_restringe(insumos):
+    f = construir_features_trimestre(insumos).set_index("CODUSU")
+    # PP07G2 == 9 (solo en la regular) no cuenta como "no": NA; PP07G3 == 2 sí.
+    assert np.isnan(f.loc["v0", "beneficios_jefe_t"]) and f.loc["v1", "beneficios_jefe_t"] == 3
+    # Desocupado con CAT_OCUP 3 (empleo anterior): fuera de beneficios, recibo, sector, CNO y rama.
+    assert np.isnan(f.loc["v4", "beneficios_jefe_t"]) and f.loc["v4", "recibo_jefe_t"] is None
+    assert np.isnan(f.loc["v4", "cno_calificacion_jefe_t"]) and f.loc["v4", "sector_jefe_t"] is None
+    assert f.loc["v1", "recibo_jefe_t"] is None and f.loc["v0", "recibo_jefe_t"] == "1"
+    assert f.loc["v2", "sector_jefe_t"] is None and f.loc["v1", "sector_jefe_t"] == "1"
+    assert np.isnan(f.loc["v1", "tamano_establecimiento_jefe_t"]) and f.loc["v5", "tamano_establecimiento_jefe_t"] == 12
+    assert f.loc["v0", "cno_caracter_jefe_t"] == "10" and f.loc["v2", "rama_jefe_t"] == "construccion"
+    assert f.loc["v3", "categoria_inactividad_jefe_t"] == "1" and f.loc["v0", "categoria_inactividad_jefe_t"] is None
+    assert f.loc["v1", "n_sin_cobertura_t"] == 2 and f.loc["v2", "ambientes_por_persona_t"] == 1.5
+    assert (f["n_perceptores_jubilacion_t"] == 0).all()
+    assert (f["region_t"] == "1").all() and (f["aglomerado_t"] == "2").all()
+
+
+def test_bloque_ampliado_sin_variables_hogar_queda_na(insumos):
+    insumos.variables_hogar = None
+    f = construir_features_trimestre(insumos)
+    assert f["rama_jefe_t"].isna().all() and f["beneficios_jefe_t"].isna().all()
+
+
+def test_inicia_jubilacion_previo_se_calcula_como_se_jubila(insumos):
+    f = construir_features_trimestre(insumos).set_index("CODUSU")
+    con_par = f["tiene_par_hasta_t"]
+    assert f.loc[con_par, "n_inicia_jubilacion_previo_t"].notna().all()
+    assert f.loc[~con_par, "n_inicia_jubilacion_previo_t"].isna().all()
+
+
+def test_variables_del_bloque_d_fuera_de_x_base_y_sin_prohibidas():
+    nuevas = [f for f in CATALOGO_FEATURES if f.bloque in ("ampliada", "geografia") or f.rol == "descartada"]
+    assert nuevas and not any(f.en_x for f in nuevas)
+    assert nombres_prohibidos([f.nombre for f in nuevas]) == []
+
+
+def test_na_sello_era_mide_diferencia_entre_eras():
+    features = pd.DataFrame({"era": ["historica"] * 4 + ["regional_2016"] * 4,
+                             "ambientes_por_persona_t": [1, 1, 1, np.nan, 1, 1, 1, 1],
+                             "rama_jefe_t": [None] * 8, "condicion_actividad_jefe_t": ["inactivo"] * 8})
+    tabla = na_sello_era(features).set_index("feature")
+    assert tabla.loc["ambientes_por_persona_t", "delta_pp"] == pytest.approx(25)
+    # Rama no aplica a jefes inactivos: sin filas donde aplique, NA estructural, no dato.
+    assert tabla.loc["rama_jefe_t", "n_historica"] == 0
+
+
+def test_na_de_variables_nuevas_no_es_sello_de_era_en_06_real():
+    raiz = Path(__file__).resolve().parents[1] / "data" / "06_features"
+    import pyarrow.parquet as pq
+
+    archivos = sorted(raiz.glob("pares_h1/ANO4=*/TRIMESTRE=*/data.parquet"))
+    if not archivos or "rama_jefe_t" not in pq.read_schema(archivos[0]).names:
+        pytest.skip("data/06_features sin el bloque D todavía")
+    nuevas = [f for f in CATALOGO_FEATURES if f.bloque in ("ampliada", "geografia") or f.rol == "descartada"]
+    columnas = list(dict.fromkeys([f.nombre for f in nuevas] + ["era", "ANO4_th", "TRIMESTRE_th", "par_valido_c",
+                                                                  "condicion_actividad_jefe_t", "tiene_par_hasta_t"]))
+    partes = [pd.read_parquet(r, columns=columnas) for r in archivos]
+    features = pd.concat(partes, ignore_index=True)
+    train = (features["ANO4_th"] * 4 + features["TRIMESTRE_th"]) <= 2022 * 4 + 4
+    tabla = na_sello_era(features, nuevas, universo=train & (features["par_valido_c"] == True))  # noqa: E712
+    # Solo las candidatas a X disparan la prueba; descartadas, alternativas y auxiliares se reportan.
+    excedidas = tabla[tabla["rol"].isin(ROLES_CANDIDATOS_BLOQUE_D) & (tabla["delta_pp"] > 2)]
+    assert excedidas.empty, excedidas.to_string()

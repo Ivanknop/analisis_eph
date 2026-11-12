@@ -1,0 +1,24 @@
+{
+  "anio_validacion": 2018,
+  "n_es": 124171,
+  "n_validacion": 14925,
+  "n_final": 154143,
+  "mejor_iteracion": 56.0,
+  "n_iteraciones_final": 70.0,
+  "perdida_validacion": 0.31562416496253703,
+  "por_semilla": [
+    {
+      "semilla": 20264110,
+      "mejor_iteracion": 56,
+      "n_iteraciones_final": 70,
+      "perdida_validacion": 0.31562416496253703
+    }
+  ],
+  "segundos": 3.3030948638916016,
+  "fraccion_historica_train": 0.7385220217590159,
+  "n_test_limpio": 10028,
+  "n_test_imputados": 0,
+  "commit_git": "c2a6482",
+  "arbol_sucio": true,
+  "hash_diff": "79c731d91515d432"
+}

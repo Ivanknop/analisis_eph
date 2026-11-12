@@ -37,6 +37,18 @@ NIVELES_CATEGORICOS = {
     "tipologia_perceptores_t": ["solo_laborales", "solo_previsionales", "mixto", "sin_perceptores"],
     "motivo_previa_na_t": ft.MOTIVOS_PREVIA,
     "era": cte.ERAS,
+    # Bloque D: niveles fijos para que la codificación no dependa de qué aparece en cada fold.
+    "rama_jefe_t": ["agro_extractiva", "industria", "electricidad_agua", "construccion", "comercio",
+                    "hoteles_restaurantes", "transporte_comunicaciones", "finanzas_inmobiliarias_empresariales",
+                    "administracion_publica", "ensenanza", "salud", "otros_servicios", "servicio_domestico"],
+    "cno_caracter_jefe_t": [str(i) for i in range(1, 100)],
+    "cobertura_jefe_t": ["obra_social", "prepaga", "publica", "sin_cobertura"],
+    "recibo_jefe_t": [str(i) for i in range(1, 6)],
+    "sector_jefe_t": ["1", "2", "3"],
+    "categoria_inactividad_jefe_t": [str(i) for i in range(1, 8)],
+    "region_t": ["1", "40", "41", "42", "43", "44"],
+    "aglomerado_t": [str(a) for a in (2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 17, 18, 19, 20, 22, 23, 25, 26,
+                                      27, 29, 30, 31, 32, 33, 34, 36, 38, 91, 93)],
 }
 
 TECNICAS_MODELO = ["decil_ratio", "lineal_regularizado", "gradient_boosting"]
@@ -101,6 +113,105 @@ def columnas_extra_carga(h: int) -> tuple[str, ...]:
     return tuple(columnas_x(h))
 
 
+# Bloque D: X_BASE = `columnas_x(h)` (bloque A, sin cambios); el resto de los conjuntos de X
+# se derivan de ella en `variantes_bloque_d`.
+# Usa CAT_INAC, que cambia de significado en 2023T4: queda en X_BASE (bloques A y C, train ≤ 2022T4)
+# y sale de X_PRINCIPAL, sin reemplazo (`decisiones.md`).
+JUBILACION_CAT_INAC = "n_se_jubila_previo_t"
+JUBILACION_DESCARTADAS = (JUBILACION_CAT_INAC, "n_inicia_jubilacion_previo_t")
+COLUMNAS_AMPLIADAS_X = [f.nombre for f in ft.CATALOGO_FEATURES if f.bloque == "ampliada" and f.rol == "ampliada"]
+BLOQUES_BASE = ["posicion", "composicion", "educacion", "laboral", "ingresos", "vivienda", "previa", "contexto", "era"]
+BLOQUES_FOCO = ["vivienda", "laboral"]
+# La educación del jefe sale del bloque composición del catálogo; el bloque calendario es "era".
+EDUCACION = ["nivel_ed_jefe_t", "nivel_ed_jefe_bucket_t", "hay_menor_no_asiste_t"]
+_BLOQUE_CATALOGO = {"posicion": "posicion", "composicion": "composicion", "laboral": "laboral", "ingresos": "ingresos",
+                    "vivienda": "vivienda", "previa": "previa", "contexto": "contexto", "calendario": "era"}
+PRECARIEDAD_VARIANTES = {"B": "share_precario_B_t", "C": "share_precario_C_t", "D": "share_precario_D_t"}
+PREFIJO_VERSION_D = "bloque_d_"
+
+
+def bloques_x(h: int) -> dict[str, list[str]]:
+    """Partición de X_BASE (`columnas_x(h)`) en `BLOQUES_BASE`, en el orden de X."""
+    bloque_de = {f.nombre: _BLOQUE_CATALOGO.get(f.bloque) for f in ft.CATALOGO_FEATURES}
+    bloques = {b: [] for b in BLOQUES_BASE}
+    for columna in columnas_x(h):
+        bloques["educacion" if columna in EDUCACION else bloque_de[columna]].append(columna)
+    return bloques
+
+
+def _reemplazar(columnas: list[str], viejo: str, nuevo: str) -> list[str]:
+    if viejo not in columnas:
+        raise ValueError(f"{viejo} no está en X")
+    return [nuevo if c == viejo else c for c in columnas]
+
+
+def bloques_principal(h: int) -> dict[str, list[str]]:
+    """`bloques_x(h)` sin `n_se_jubila_previo_t`: la partición de la base de X_PRINCIPAL."""
+    return {b: [c for c in columnas if c != JUBILACION_CAT_INAC] for b, columnas in bloques_x(h).items()}
+
+
+def variantes_bloque_d(h: int) -> dict[str, list[str]]:
+    """`version_x` -> columnas de cada X del bloque D para `h`. Todas derivan de la base de
+    X_PRINCIPAL (X_BASE sin `n_se_jubila_previo_t`, `sin_jubilacion_previa_v1`)."""
+    base = [c for c in columnas_x(h) if c != JUBILACION_CAT_INAC]
+    bloques = bloques_principal(h)
+    variantes = {
+        "sin_jubilacion_previa_v1": base,
+        # v2: sobre la base de X_PRINCIPAL y con X_AMPLIADA sin las dos variables con escalón en 2023T4.
+        "ampliada_v2": base + COLUMNAS_AMPLIADAS_X,
+        "region_v2": base + ["region_t"],
+        "aglomerado_v2": base + ["aglomerado_t"],
+        # Confirmación descriptiva si en un (objetivo, h) se adopta más de una cosa.
+        "ampliada_region_v2": base + COLUMNAS_AMPLIADAS_X + ["region_t"],
+        "ampliada_aglomerado_v2": base + COLUMNAS_AMPLIADAS_X + ["aglomerado_t"],
+        "posicion_sola_v2": list(bloques["posicion"]),
+        "posicion_mas_ampliada_v2": bloques["posicion"] + COLUMNAS_AMPLIADAS_X,
+        "vivienda_v2_v2": _reemplazar(base, "vivienda_precaria_v1_t", "vivienda_precaria_v2_t"),
+    }
+    for bloque in BLOQUES_BASE:
+        variantes[f"sin_{bloque}_v2"] = [c for c in base if c not in bloques[bloque]]
+        if bloque != "posicion":
+            variantes[f"posicion_mas_{bloque}_v2"] = bloques["posicion"] + bloques[bloque]
+    for letra, columna in PRECARIEDAD_VARIANTES.items():
+        variantes[f"precariedad_{letra}_v2"] = _reemplazar(base, "share_precario_A_t", columna)
+    resultado = {PREFIJO_VERSION_D + nombre: columnas for nombre, columnas in variantes.items()}
+    for version, columnas in resultado.items():
+        prohibidas = ft.nombres_prohibidos(columnas)
+        if prohibidas:
+            raise ValueError(f"{version}: columnas prohibidas en X: {prohibidas}")
+    return resultado
+
+
+def columnas_x_version(h: int, version_x: str = VERSION_X) -> list[str]:
+    """Columnas de X de `version_x` para `h` (`VERSION_X` = X_BASE)."""
+    return columnas_x(h) if version_x == VERSION_X else variantes_bloque_d(h)[version_x]
+
+
+# X_PRINCIPAL de los bloques E, A' y del holdout, por (objetivo, h): resultado de la regla de
+# adopción preregistrada del bloque D (`decisiones.md`, `.claude/reportes/bloque_d_predictores.md`).
+# Siempre sin `n_se_jubila_previo_t` ni `n_inicia_jubilacion_previo_t`.
+X_PRINCIPAL_VERSION: dict[tuple[str, int], str] = {
+    ("trayectoria", 1): PREFIJO_VERSION_D + "ampliada_v2", ("trayectoria", 4): PREFIJO_VERSION_D + "ampliada_v2",
+    ("entrada", 1): PREFIJO_VERSION_D + "ampliada_v2", ("entrada", 4): PREFIJO_VERSION_D + "ampliada_v2",
+    ("permanencia", 1): PREFIJO_VERSION_D + "aglomerado_v2",
+    ("permanencia", 4): PREFIJO_VERSION_D + "sin_jubilacion_previa_v1",
+}
+# Lo adoptado por la regla (2026-11-12, notebook 12), sumado a X_BASE sin `n_se_jubila_previo_t`.
+X_PRINCIPAL_ADOPTADO: dict[tuple[str, int], tuple[str, ...]] = {
+    ("trayectoria", 1): ("ampliada",), ("trayectoria", 4): ("ampliada",),
+    ("entrada", 1): ("ampliada",), ("entrada", 4): ("ampliada",),
+    ("permanencia", 1): ("aglomerado_t",), ("permanencia", 4): (),
+}
+def columnas_x_principal(objetivo_modelado: str, h: int) -> list[str]:
+    """Columnas de X_PRINCIPAL para (objetivo, h): X_BASE sin `n_se_jubila_previo_t`
+    más lo adoptado en el bloque D (`X_PRINCIPAL_ADOPTADO`)."""
+    columnas = variantes_bloque_d(h)[PREFIJO_VERSION_D + "sin_jubilacion_previa_v1"]
+    for agregado in X_PRINCIPAL_ADOPTADO[(objetivo_modelado, h)]:
+        columnas = columnas + [c for c in (COLUMNAS_AMPLIADAS_X if agregado == "ampliada" else [agregado])
+                               if c not in columnas]
+    return columnas
+
+
 def preparar_x_gb(pares: pd.DataFrame, columnas: list[str]) -> pd.DataFrame:
     """X para LightGBM: numéricas en `float` (NA nativo) y categóricas con los
     niveles fijos de `NIVELES_CATEGORICOS`. Error ante un nivel no previsto."""
@@ -148,6 +259,20 @@ def validacion_utilizable(train_fold: pd.DataFrame, mascara_es: pd.Series, masca
     trimestres de origen y la validación no está vacía."""
     trimestres = train_fold.loc[mascara_es, ["ANO4_t", "TRIMESTRE_t"]].drop_duplicates()
     return len(trimestres) >= va.MIN_TRIMESTRES_TRAIN and bool(mascara_validacion.any())
+
+
+# Bloque D: las K semillas varían `seed`, `bagging_seed` y `feature_fraction_seed` (el orden de
+# columnas queda fijo y `data_random_seed`, que solo afecta el binning, también).
+SEMILLAS_BLOQUE_D = tuple(SEMILLA + 1000 * i for i in range(1, 6))
+# X_PRINCIPAL se evaluó como promedio de estas 5 semillas (los `modelo_semilla=*.txt` del bloque E).
+SEMILLAS_X_PRINCIPAL = SEMILLAS_BLOQUE_D
+
+
+def parametros_semilla(semilla: int | None) -> dict:
+    """Parámetros de LightGBM de `semilla` (vacío con `None`: las de `PARAMETROS_GB_FIJOS`)."""
+    if semilla is None:
+        return {}
+    return {"seed": semilla, "bagging_seed": semilla + 1, "feature_fraction_seed": semilla + 2}
 
 
 def iteraciones_reajuste(mejor_iteracion: int, n_es: int, n_final: int,
@@ -248,11 +373,13 @@ class Configuracion:
     penalizacion: str | None = None
     parametros_peso: tuple = ()
     aglomerados_fuera_train: tuple = ()
+    version_x: str = VERSION_X
+    semillas: tuple = ()
 
     def parametros(self) -> dict:
         parametros = {"objetivo_modelado": self.objetivo_modelado, "variable": self.variable, "h": self.h,
                       "tecnica": self.tecnica, "criterio_imputacion": self.criterio_imputacion,
-                      "universo": "universo_2003_2025", "version_x": VERSION_X, "columnas_x": list(self.columnas),
+                      "universo": "universo_2003_2025", "version_x": self.version_x, "columnas_x": list(self.columnas),
                       "hiperparametros": dict(self.hiperparametros), "penalizacion": self.penalizacion,
                       "parametros_gb_fijos": PARAMETROS_GB_FIJOS if self.tecnica == "gradient_boosting" else None}
         # Solo si no están vacíos: así el hash (`configuracion_id`) de las configuraciones
@@ -261,12 +388,17 @@ class Configuracion:
             parametros["parametros_peso"] = dict(self.parametros_peso)
         if self.aglomerados_fuera_train:
             parametros["aglomerados_fuera_train"] = list(self.aglomerados_fuera_train)
+        if self.semillas:
+            parametros["semillas"] = list(self.semillas)
         return parametros
 
     @property
     def nombre(self) -> str:
         sufijo = SUFIJO_SIN_AGLOMERADOS if self.aglomerados_fuera_train else ""
-        return f"{self.tecnica}|{self.criterio_imputacion}{sufijo}"
+        version = f"@{self.version_x}" if self.version_x != VERSION_X else ""
+        semillas = "" if not self.semillas else (f"~s{self.semillas[0]}" if len(self.semillas) == 1
+                                                  else f"~k{len(self.semillas)}")
+        return f"{self.tecnica}|{self.criterio_imputacion}{sufijo}{version}{semillas}"
 
 
 def _y(pares: pd.DataFrame, objetivo_modelado: str, variable: str) -> pd.Series:
@@ -295,13 +427,25 @@ def entrenar_fold(train_fold: pd.DataFrame, configuracion: Configuracion, fuerza
         return None
     t0 = time.time()
     if configuracion.tecnica == "gradient_boosting":
-        hiper = dict(configuracion.hiperparametros)
         x = preparar_x_gb(train_fold, columnas)
-        mejor, perdida_val = parada_temprana_gb(x[mascara_es], y[mascara_es], peso[mascara_es], x[mascara_val],
-                                                y[mascara_val], objetivo, hiper)
-        iteraciones = iteraciones_reajuste(mejor, info["n_es"], info["n_final"])
-        estimador = ajustar_gb_final(x, y, peso, objetivo, hiper, iteraciones)
-        info.update(mejor_iteracion=mejor, n_iteraciones_final=iteraciones, perdida_validacion=perdida_val)
+        boosters, registros = [], []
+        for semilla in configuracion.semillas or (None,):
+            hiper = {**dict(configuracion.hiperparametros), **parametros_semilla(semilla)}
+            mejor, perdida_val = parada_temprana_gb(x[mascara_es], y[mascara_es], peso[mascara_es], x[mascara_val],
+                                                    y[mascara_val], objetivo, hiper)
+            iteraciones = iteraciones_reajuste(mejor, info["n_es"], info["n_final"])
+            boosters.append(ajustar_gb_final(x, y, peso, objetivo, hiper, iteraciones))
+            registros.append({"semilla": semilla, "mejor_iteracion": mejor, "n_iteraciones_final": iteraciones,
+                              "perdida_validacion": perdida_val})
+        if configuracion.semillas:
+            info.update(mejor_iteracion=float(np.mean([r["mejor_iteracion"] for r in registros])),
+                        n_iteraciones_final=float(np.mean([r["n_iteraciones_final"] for r in registros])),
+                        perdida_validacion=float(np.mean([r["perdida_validacion"] for r in registros])),
+                        por_semilla=registros)
+            estimador = boosters
+        else:
+            info.update({k: v for k, v in registros[0].items() if k != "semilla"})
+            estimador = boosters[0]
         return ModeloAjustado("gradient_boosting", objetivo, columnas, estimador, info={**info, "segundos": time.time() - t0})
     if configuracion.tecnica != "lineal_regularizado":
         raise ValueError(f"técnica desconocida: {configuracion.tecnica}")
@@ -332,7 +476,10 @@ def predecir(modelo: ModeloAjustado, pares: pd.DataFrame) -> pd.Series:
     if modelo.tecnica == "decil_ratio":
         return va.predecir_linea_base(modelo.estimador, pares)
     if modelo.tecnica == "gradient_boosting":
-        return pd.Series(modelo.estimador.predict(preparar_x_gb(pares, modelo.columnas)), index=pares.index)
+        x = preparar_x_gb(pares, modelo.columnas)
+        # Con semillas, el promedio de las K predicciones (probabilidades o variaciones).
+        boosters = modelo.estimador if isinstance(modelo.estimador, list) else [modelo.estimador]
+        return pd.Series(np.mean([b.predict(x) for b in boosters], axis=0), index=pares.index)
     matriz = va.aplicar_preprocesamiento_lineal(modelo.preprocesamiento, pares)
     return pd.Series(_predecir_lineal(modelo.estimador, matriz, modelo.objetivo_modelado), index=pares.index)
 
@@ -507,7 +654,11 @@ def correr_configuracion(pares: pd.DataFrame, folds: list[int], configuracion: C
             train[CLAVE_PAR].assign(peso=peso.to_numpy()).to_parquet(ruta.parent / "pesos_train.parquet", index=False)
             resumen = resumen_peso(peso)
         if guardar_modelo and configuracion.tecnica == "gradient_boosting":
-            modelo.estimador.save_model(str(ruta.parent / "modelo.txt"))
+            if isinstance(modelo.estimador, list):
+                for semilla, booster in zip(configuracion.semillas, modelo.estimador):
+                    booster.save_model(str(ruta.parent / f"modelo_semilla={semilla}.txt"))
+            else:
+                modelo.estimador.save_model(str(ruta.parent / "modelo.txt"))
         ajuste = {**modelo.info, **resumen, "fraccion_historica_train": float((train["era"] == "historica").mean()),
                   "n_test_limpio": int((tabla["conjunto_evaluacion"] == "limpio").sum()),
                   "n_test_imputados": int((tabla["conjunto_evaluacion"] == "imputados").sum()),
@@ -531,11 +682,12 @@ def leer_predicciones(raiz: Path, configuracion: Configuracion) -> pd.DataFrame:
 
 @va.solo_train
 def elegir_hiperparametros_gb(pares: pd.DataFrame, folds: list[int], objetivo_modelado: str, h: int,
-                              variable: str = "simetrica", grilla: list[dict] = GRILLA_GB) -> pd.DataFrame:
+                              variable: str = "simetrica", grilla: list[dict] = GRILLA_GB,
+                              columnas: list[str] | None = None) -> pd.DataFrame:
     """Pérdida de validación interna (y mejor iteración) de cada combinación de
-    `grilla` en cada fold de `folds`, con `imputacion_excluye`. Una fila por
-    combinación × fold; el test de los folds no se usa."""
-    columnas = columnas_x(h)
+    `grilla` en cada fold de `folds`, con `imputacion_excluye` y `columnas` (X_BASE
+    si es None). Una fila por combinación × fold; el test de los folds no se usa."""
+    columnas = columnas_x(h) if columnas is None else list(columnas)
     filas = []
     for anio in folds:
         train, _ = datos_fold(pares, anio, objetivo_modelado, variable, cte.CRITERIO_IMPUTACION_PRINCIPAL)
@@ -761,10 +913,15 @@ def preparar_evaluacion_fold(pares: pd.DataFrame, raiz: Path, configuraciones: l
     y = next(iter(tablas.values())).loc[indice, "y_observado"].astype(float).reset_index(drop=True)
     predicciones = {n: t.loc[indice, "prediccion"].astype(float).reset_index(drop=True) for n, t in tablas.items()}
     datos = pares.set_index(CLAVE_PAR).loc[indice, ["AGLOMERADO_t", "peso_normalizado_trimestre"]].reset_index()
-    medias = {}
+    medias, por_train = {}, {}
     for configuracion in configuraciones:
-        train, _ = datos_fold_configuracion(pares, anio_test, configuracion)
-        medias[configuracion.nombre] = float(_y(train, primera.objetivo_modelado, primera.variable).mean())
+        # El train del fold depende solo del criterio y de los aglomerados excluidos (no de la X):
+        # con muchas X por fold (bloque D) se calcula una vez por clave.
+        clave = (configuracion.criterio_imputacion, configuracion.aglomerados_fuera_train)
+        if clave not in por_train:
+            train, _ = datos_fold_configuracion(pares, anio_test, configuracion)
+            por_train[clave] = float(_y(train, primera.objetivo_modelado, primera.variable).mean())
+        medias[configuracion.nombre] = por_train[clave]
     if ponderacion == "sin_ponderar":
         peso = None
     elif ponderacion == "ponderado_trimestre":
@@ -805,3 +962,69 @@ def evaluar_configuraciones_fold(pares: pd.DataFrame, raiz: Path, configuracione
     preparado = preparar_evaluacion_fold(pares, raiz, configuraciones, anio_test, conjunto, ponderacion, aglomerados,
                                          excluir_aglomerados, peso_test)
     return evaluar_preparado(preparado, n_boot, seed)
+
+
+def configuracion_bloque_d(objetivo_modelado: str, h: int, version_x: str = VERSION_X,
+                           semillas: tuple = ()) -> Configuracion:
+    """GB simétrico `imputacion_excluye` con los hiperparámetros del bloque A, la X de `version_x`
+    y, si `semillas`, el promedio de un modelo por semilla."""
+    return Configuracion(objetivo_modelado, "simetrica", h, "gradient_boosting", cte.CRITERIO_IMPUTACION_PRINCIPAL,
+                         tuple(columnas_x_version(h, version_x)),
+                         tuple(sorted(HIPERPARAMETROS_GB[(objetivo_modelado, h)].items())), version_x=version_x,
+                         semillas=tuple(semillas))
+
+
+def evaluar_contrastes(preparado: dict | None, contrastes: list[tuple[str, str, str]], n_boot: int = 200,
+                       seed: int = 42) -> pd.DataFrame:
+    """Métricas de cada configuración de `preparado` (`preparar_evaluacion_fold`) y diferencias
+    pareadas a − b por contraste `(etiqueta, a, b)`, con un único bootstrap por vivienda."""
+    if preparado is None:
+        return pd.DataFrame()
+    objetivo = preparado["objetivo_modelado"]
+    predicciones, y, medias = preparado["predicciones"], preparado["y"], preparado["medias"]
+    diferencias = DIFERENCIAS_CLASIFICACION if va.es_clasificacion(objetivo) else DIFERENCIAS_REGRESION
+    decil = predicciones.get(f"decil_ratio|{cte.CRITERIO_IMPUTACION_PRINCIPAL}")
+    faltan = {n for _, a, b in contrastes for n in (a, b)} - set(predicciones)
+    if faltan:
+        raise ValueError(f"contrastes con configuraciones sin predicciones: {sorted(faltan)}")
+
+    def todas(datos: pd.DataFrame, w: pd.Series) -> dict:
+        metricas = {n: _metricas(objetivo, y, p, decil, medias[n], w) for n, p in predicciones.items()}
+        resultado = {f"{n}#{m}": v for n, valores in metricas.items() for m, v in valores.items()}
+        for etiqueta, a, b in contrastes:
+            for metrica in diferencias:
+                resultado[f"{etiqueta}#{metrica}"] = metricas[a][metrica] - metricas[b][metrica]
+        return resultado
+
+    tabla = va.bootstrap_metricas_cluster(preparado["vivienda"], list(preparado["vivienda"].columns), todas,
+                                          preparado["peso"], n_boot, seed)
+    partes = tabla["metrica"].str.split("#", n=1, expand=True)
+    tabla["configuracion"], tabla["metrica"] = partes[0], partes[1]
+    tabla["es_contraste"] = tabla["configuracion"].isin([e for e, _, _ in contrastes])
+    return tabla.assign(**preparado["etiquetas"])
+
+
+def metricas_ruido(y: np.ndarray, prediccion: np.ndarray, objetivo_modelado: str) -> dict:
+    """Métricas puntuales para la banda de ruido: log loss, AUC y media − tasa, o RMSE."""
+    from sklearn.metrics import log_loss, roc_auc_score
+
+    if va.es_clasificacion(objetivo_modelado):
+        p = np.clip(prediccion, 1e-15, 1 - 1e-15)
+        return {"log_loss": float(log_loss(y, p, labels=[0, 1])), "auc_roc": float(roc_auc_score(y, p)),
+                "diferencia_media_predicha": float(p.mean() - y.mean())}
+    return {"rmse": float(np.sqrt(np.mean((y - prediccion) ** 2)))}
+
+
+def diferencias_ruido(predicciones: np.ndarray, y: np.ndarray, objetivo_modelado: str, k: int, n_rep: int = 500,
+                      seed: int = 0) -> pd.DataFrame:
+    """Diferencias de métricas entre dos promedios de `k` semillas de la misma X, cada uno
+    sorteado con reposición entre las R filas de `predicciones` (R × n). Una fila por réplica."""
+    rng = np.random.default_rng(seed)
+    r = predicciones.shape[0]
+    filas = []
+    for _ in range(n_rep):
+        a = predicciones[rng.integers(0, r, k)].mean(axis=0)
+        b = predicciones[rng.integers(0, r, k)].mean(axis=0)
+        ma, mb = metricas_ruido(y, a, objetivo_modelado), metricas_ruido(y, b, objetivo_modelado)
+        filas.append({m: ma[m] - mb[m] for m in ma})
+    return pd.DataFrame(filas)

@@ -1,0 +1,16 @@
+{
+  "anio_validacion": 2021,
+  "n_es": 87411,
+  "n_validacion": 4189,
+  "n_final": 92809,
+  "mejor_iteracion": 176,
+  "n_iteraciones_final": 187,
+  "perdida_validacion": 0.5257686473377094,
+  "segundos": 1.4537794589996338,
+  "fraccion_historica_train": 0.7070865972050124,
+  "n_test_limpio": 3771,
+  "n_test_imputados": 0,
+  "commit_git": "c2a6482",
+  "arbol_sucio": true,
+  "hash_diff": "79c731d91515d432"
+}

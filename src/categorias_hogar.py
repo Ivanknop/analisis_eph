@@ -47,6 +47,42 @@ def fuentes_por_trimestre(anio: int, trimestre: int) -> dict[str, list[str]]:
     return {"laboral": FUENTES_LABORALES, **variables, "otros_no_laborales": FUENTES_OTROS_NO_LABORALES}
 
 
+# Solo V2 (jubilación/pensión): V21 y V22 son aguinaldo y retroactivos, que no marcan
+# la condición de perceptor y cambian de forma con el cuestionario.
+V2_PERCEPCION_HASTA_2023T3 = ["V2_M"]
+V2_PERCEPCION_DESDE_2023T4 = ["V2_01_M", "V2_02_M", "V2_03_M"]
+
+
+def columnas_percepcion_jubilacion(anio: int, trimestre: int) -> list[str]:
+    """Montos de jubilación/pensión (V2) vigentes en el trimestre."""
+    nuevo = (anio, trimestre) >= TRIMESTRE_CUESTIONARIO_NUEVO
+    return V2_PERCEPCION_DESDE_2023T4 if nuevo else V2_PERCEPCION_HASTA_2023T3
+
+
+def percepcion_jubilacion_persona(individual: pd.DataFrame, anio: int, trimestre: int) -> pd.Series:
+    """Por persona: `True` con algún monto V2 > 0, `False` con todos en 0 y `NA` si
+    ninguno es > 0 y alguno es negativo (-9) o falta."""
+    columnas = columnas_percepcion_jubilacion(anio, trimestre)
+    montos = pd.DataFrame({c: _numerico(individual[c]) if c in individual else np.nan for c in columnas},
+                          index=individual.index)
+    # Con un componente > 0 la persona percibe aunque otro sea -9: anular ahí haría
+    # crecer el NA desde 2023T4 solo porque hay tres componentes en vez de uno.
+    percibe = (montos > 0).any(axis=1)
+    desconocido = ~percibe & ((montos < 0) | montos.isna()).any(axis=1)
+    resultado = pd.Series(percibe.to_numpy(), index=individual.index, dtype="boolean")
+    resultado[desconocido.to_numpy()] = pd.NA
+    return resultado
+
+
+def perceptores_jubilacion(individual: pd.DataFrame, anio: int, trimestre: int) -> pd.DataFrame:
+    """Por hogar: `n_perceptores_jubilacion` (miembros con monto V2 > 0); `NA` si algún
+    miembro tiene percepción desconocida."""
+    percibe = percepcion_jubilacion_persona(individual, anio, trimestre)
+    total = _por_hogar(individual, percibe.fillna(False).astype(int), "sum").astype(float)
+    desconocido = _por_hogar(individual, percibe.isna(), "any")
+    return total.where(~desconocido).rename("n_perceptores_jubilacion").rename_axis(CLAVE_HOGAR).reset_index()
+
+
 def _numerico(serie: pd.Series) -> pd.Series:
     return pd.to_numeric(serie, errors="coerce").astype(float)
 

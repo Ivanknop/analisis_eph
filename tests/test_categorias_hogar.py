@@ -198,3 +198,16 @@ def test_fuentes_pp08j_vacio_en_ocupado_sigue_siendo_na():
 
 def test_fuentes_pp08j_codigo_negativo_en_no_ocupado_sigue_siendo_na():
     assert pd.isna(_pp08j([1, 3, 3], [100.0, -9.0, np.nan])["share_laboral"])
+
+
+def test_perceptores_jubilacion_por_era_y_desconocidos():
+    from categorias_hogar import percepcion_jubilacion_persona, perceptores_jubilacion
+
+    viejo = pd.DataFrame({"CODUSU": ["a", "a", "b"], "NRO_HOGAR": 1, "V2_M": [100.0, 0.0, -9.0]})
+    assert percepcion_jubilacion_persona(viejo, 2023, 3).tolist() == [True, False, pd.NA]
+    tabla = perceptores_jubilacion(viejo, 2023, 3).set_index("CODUSU")["n_perceptores_jubilacion"]
+    assert tabla["a"] == 1 and np.isnan(tabla["b"])
+    # Desde 2023T4: un componente > 0 alcanza aunque otro sea -9.
+    nuevo = pd.DataFrame({"CODUSU": ["a", "b"], "NRO_HOGAR": 1, "V2_01_M": [0.0, 0.0], "V2_02_M": [50.0, 0.0],
+                          "V2_03_M": [-9.0, -9.0]})
+    assert percepcion_jubilacion_persona(nuevo, 2023, 4).tolist() == [True, pd.NA]

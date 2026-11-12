@@ -385,3 +385,163 @@ def test_evaluacion_preparada_da_lo_mismo_en_paralelo(pares_h1, tmp_path, monkey
     for a, b in zip(secuencial, paralelo):
         pd.testing.assert_frame_equal(a, b)
     assert mo.evaluar_preparado(None).empty
+
+
+# configuracion_id de las 68 configuraciones de los bloques A y C escritas en data/07_predicciones
+# antes del bloque D: no pueden cambiar al agregar los conjuntos de X nuevos.
+IDS_BLOQUES_A_C = {
+    "02ab2d6a32a2", "06c2d9d35621", "0794ca519456", "0be207d52763", "13ede0558612", "16af5314f28e", "173c1476f42c", "1e30c43483ca",
+    "27362d52e237", "2b8a1c99c158", "2f599f91ec01", "331bdd244492", "385786514cb4", "3a67af2a2cae", "3cc77af65c13", "3d491c1cbc05",
+    "3e5d1d64712b", "4b3bf0d3f829", "57c773756fde", "59637416d0d9", "5b6707cae1a8", "5e832957c708", "656bb75377d1", "6e3e5d0d9500",
+    "6ed6166d0709", "75375cb786a1", "7c400bc32eec", "7cb234e60a7f", "7ce7fce89ea5", "7d0d0c783fe6", "8cabaaddd69f", "8e031540cc12",
+    "9020b3d23f99", "91b22cd74041", "923f37867aa4", "9980f6580360", "a0220ac35f4f", "a51303cf75e4", "b4c18d213782", "bd9399b51c74",
+    "bef89ff4211a", "c035752b46e4", "c271a8e5f8e3", "caa7b48dfce4", "d28fbf4999a7", "d408c647d17a", "d4b99353df9f", "d5be5486fd10",
+    "d84fe74c1e34", "dc4cf503853c", "dd45dfed9fe7", "de3c983c3b50", "e3633ba2779c", "e44f4e00a082", "e4dfb544e727", "e8610781530d",
+    "e9188e256b96", "eaa4df159c2e", "ec5b8de381e1", "ec8f05fcd4a6", "f085348da573", "f278dd87164e", "f4676d75fc9d", "f6f0e6348b7a",
+    "f8fb658f0006", "f982c4944b14", "fe1517724d52", "ff704fab996b",
+}
+
+
+def _ids_bloques_a_c() -> set[str]:
+    ids = set()
+    for h in (1, 4):
+        for objetivo in cte.OBJETIVOS_MODELADO:
+            for variable in (["simetrica", "log"] if objetivo == "trayectoria" else ["simetrica"]):
+                ids |= {mo.id_configuracion(c) for c in mo.configuraciones_bloque_a(objetivo, variable, h)}
+            for criterio in mo.CRITERIOS_BLOQUE_C:
+                ids.add(mo.id_configuracion(mo.configuracion_gb(objetivo, h, criterio)))
+            ids.add(mo.id_configuracion(mo.configuracion_gb(objetivo, h, "imputacion_excluye", (2, 3, 4, 17, 32, 33, 34))))
+    return ids
+
+
+def test_configuracion_id_de_bloques_a_y_c_no_cambia():
+    assert _ids_bloques_a_c() == IDS_BLOQUES_A_C
+
+
+def test_x_base_no_cambia_y_construir_matriz_x_default_igual():
+    for h, n in ((1, 65), (4, 64)):
+        columnas = mo.columnas_x(h)
+        assert len(columnas) == n and mo.columnas_x_version(h) == columnas
+        assert "n_se_jubila_previo_t" in columnas and "n_inicia_jubilacion_previo_t" not in columnas
+        assert not set(columnas) & set(mo.COLUMNAS_AMPLIADAS_X + ["region_t", "aglomerado_t"])
+    lista_blanca = [f.nombre for f in ft.CATALOGO_FEATURES if f.en_x]
+    assert list(ft.construir_matriz_X(pd.DataFrame(columns=lista_blanca + ["rama_jefe_t", "aglomerado_t"])).columns) \
+        == lista_blanca
+
+
+def test_bloques_x_particionan_x_base():
+    for h in (1, 4):
+        bloques = mo.bloques_x(h)
+        todas = [c for b in bloques.values() for c in b]
+        assert sorted(todas) == sorted(mo.columnas_x(h)) and len(todas) == len(set(todas))
+        assert set(bloques) == set(mo.BLOQUES_BASE) and all(bloques.values())
+        assert "vivienda_precaria_v1_t" in bloques["vivienda"] and "share_precario_A_t" in bloques["laboral"]
+        assert bloques["educacion"] == mo.EDUCACION and "era" in bloques["era"]
+
+
+def test_variantes_bloque_d():
+    for h in (1, 4):
+        base = [c for c in mo.columnas_x(h) if c != "n_se_jubila_previo_t"]
+        bloques = mo.bloques_principal(h)
+        v = mo.variantes_bloque_d(h)
+        assert v["bloque_d_sin_jubilacion_previa_v1"] == base
+        assert not any(c in columnas for columnas in v.values() for c in mo.JUBILACION_DESCARTADAS)
+        assert v["bloque_d_ampliada_v2"] == base + mo.COLUMNAS_AMPLIADAS_X
+        # Escalón en 2023T4 y corte de CAT_INAC: fuera de X_AMPLIADA.
+        for fuera in ("tamano_establecimiento_jefe_t", "cno_jerarquia_jefe_t", "categoria_inactividad_jefe_t",
+                      "n_jubilados_t"):
+            assert fuera not in v["bloque_d_ampliada_v2"]
+        assert set(v["bloque_d_sin_vivienda_v2"]) == set(base) - set(bloques["vivienda"])
+        assert v["bloque_d_posicion_mas_laboral_v2"] == bloques["posicion"] + bloques["laboral"]
+        assert "share_precario_D_t" in v["bloque_d_precariedad_D_v2"] and "share_precario_A_t" not in v["bloque_d_precariedad_D_v2"]
+        assert "vivienda_precaria_v2_t" in v["bloque_d_vivienda_v2_v2"]
+
+
+def test_x_principal_sin_variables_de_jubilacion_previa():
+    for objetivo in cte.OBJETIVOS_MODELADO:
+        for h in (1, 4):
+            columnas = mo.columnas_x_principal(objetivo, h)
+            assert "n_inicia_jubilacion_previo_t" not in columnas and "n_se_jubila_previo_t" not in columnas
+            assert set(mo.columnas_x(h)) - {"n_se_jubila_previo_t"} <= set(columnas)
+            assert ft.nombres_prohibidos(columnas) == []
+            assert (objetivo, h) in mo.X_PRINCIPAL_VERSION
+
+
+def test_configuracion_bloque_d_nombre_y_version():
+    configuracion = mo.configuracion_bloque_d("entrada", 1, "bloque_d_ampliada_v2")
+    assert configuracion.nombre == "gradient_boosting|imputacion_excluye@bloque_d_ampliada_v2"
+    assert configuracion.parametros()["version_x"] == "bloque_d_ampliada_v2"
+    assert list(configuracion.columnas) == mo.variantes_bloque_d(1)["bloque_d_ampliada_v2"]
+    assert mo.id_configuracion(configuracion) not in IDS_BLOQUES_A_C
+
+
+def test_niveles_categoricos_del_bloque_d_cubren_las_categoricas():
+    pares = pd.DataFrame({"rama_jefe_t": ["industria", None], "aglomerado_t": ["93", "2"], "region_t": ["44", None],
+                          "cno_caracter_jefe_t": ["99", "1"], "recibo_jefe_t": ["5", None]})
+    x = mo.preparar_x_gb(pares, list(pares.columns))
+    assert all(str(x[c].dtype) == "category" for c in x)
+
+
+def test_evaluar_contrastes_diferencias_pareadas():
+    rng = np.random.default_rng(0)
+    n = 400
+    y = pd.Series(rng.integers(0, 2, n).astype(float))
+    buena = pd.Series(np.clip(0.3 + 0.4 * y + rng.normal(0, 0.1, n), 0.01, 0.99))
+    mala = pd.Series(np.full(n, 0.5))
+    preparado = {"predicciones": {"a": buena, "b": mala, "decil_ratio|imputacion_excluye": mala}, "y": y,
+                 "objetivo_modelado": "entrada", "medias": {"a": 0.5, "b": 0.5, "decil_ratio|imputacion_excluye": 0.5},
+                 "vivienda": pd.DataFrame({"CODUSU": [f"v{i // 2}" for i in range(n)], "AGLOMERADO_t": 2}),
+                 "peso": None, "etiquetas": {"anio_test": 2020}}
+    tabla = mo.evaluar_contrastes(preparado, [("a_menos_b", "a", "b")], n_boot=20).set_index(["configuracion", "metrica"])
+    fila = tabla.loc[("a_menos_b", "log_loss")]
+    assert fila["valor"] < 0 and fila["ic95_high"] < 0 and bool(fila["es_contraste"])
+    assert tabla.loc[("a", "log_loss"), "valor"] - tabla.loc[("b", "log_loss"), "valor"] == pytest.approx(fila["valor"])
+    with pytest.raises(ValueError):
+        mo.evaluar_contrastes(preparado, [("x", "a", "falta")], n_boot=2)
+
+
+# configuracion_id de la etapa (0) del bloque D (X_BASE sin n_se_jubila_previo_t, una semilla, ya escritas).
+IDS_ETAPA_0 = {"51858f1fe1f1", "d34dc4bea143", "af770d913d3b", "10c599dca907", "5a9b99735d80", "4042351b3ad0"}
+
+
+def test_semillas_entran_en_el_hash_solo_si_no_estan_vacias():
+    ids = {mo.id_configuracion(mo.configuracion_bloque_d(o, h, "bloque_d_sin_jubilacion_previa_v1"))
+           for o in cte.OBJETIVOS_MODELADO for h in (1, 4)}
+    assert ids == IDS_ETAPA_0
+    con = mo.configuracion_bloque_d("entrada", 1, "bloque_d_sin_jubilacion_previa_v1", mo.SEMILLAS_BLOQUE_D)
+    assert con.parametros()["semillas"] == list(mo.SEMILLAS_BLOQUE_D) and con.nombre.endswith("~k5")
+    assert "semillas" not in mo.configuracion_bloque_d("entrada", 1).parametros()
+    assert mo.id_configuracion(con) not in IDS_ETAPA_0 | IDS_BLOQUES_A_C
+    assert mo.parametros_semilla(None) == {} and set(mo.parametros_semilla(7)) == {"seed", "bagging_seed",
+                                                                                   "feature_fraction_seed"}
+
+
+def test_semillas_promedian_predicciones(pares_h1):
+    import dataclasses
+
+    base = _configuracion()
+    train, test = mo.datos_fold_configuracion(pares_h1, 2018, base)
+    una = [mo.predecir(mo.entrenar_fold(train, dataclasses.replace(base, semillas=(s,))), test) for s in (11, 22)]
+    dos = mo.entrenar_fold(train, dataclasses.replace(base, semillas=(11, 22)))
+    assert isinstance(dos.estimador, list) and len(dos.info["por_semilla"]) == 2
+    pd.testing.assert_series_equal(mo.predecir(dos, test), (una[0] + una[1]) / 2)
+    assert not np.allclose(una[0], una[1])
+
+
+def test_diferencias_ruido():
+    rng = np.random.default_rng(0)
+    y = rng.integers(0, 2, 300).astype(float)
+    predicciones = np.clip(0.3 + 0.4 * y + rng.normal(0, 0.1, (5, 300)), 0.01, 0.99)
+    d1 = mo.diferencias_ruido(predicciones, y, "entrada", 1, n_rep=200)
+    d5 = mo.diferencias_ruido(predicciones, y, "entrada", 5, n_rep=200)
+    assert set(d1.columns) == {"log_loss", "auc_roc", "diferencia_media_predicha"}
+    assert d5["log_loss"].abs().quantile(0.95) < d1["log_loss"].abs().quantile(0.95)
+    assert list(mo.diferencias_ruido(predicciones, y, "trayectoria", 3, n_rep=5).columns) == ["rmse"]
+
+
+def test_x_principal_coincide_con_su_version_y_lo_adoptado():
+    for (objetivo, h), version in mo.X_PRINCIPAL_VERSION.items():
+        assert mo.columnas_x_principal(objetivo, h) == mo.columnas_x_version(h, version)
+    assert mo.X_PRINCIPAL_ADOPTADO[("permanencia", 4)] == ()
+    assert "aglomerado_t" in mo.columnas_x_principal("permanencia", 1)
+    assert set(mo.COLUMNAS_AMPLIADAS_X) <= set(mo.columnas_x_principal("entrada", 4))

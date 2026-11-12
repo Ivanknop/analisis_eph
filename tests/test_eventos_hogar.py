@@ -199,3 +199,39 @@ class TestEmparejarActivos:
         assert not emparejados["t"]["empate"].any()
         assert emparejados["t"]["categoria_precariedad"].iloc[0] == "formal"
         assert emparejados["th"]["categoria_precariedad"].iloc[0] == "informal_asalariado"
+
+
+def _con_v2(filas, montos):
+    individual = _individual(filas)
+    individual["V2_M"] = montos
+    return individual
+
+
+def test_inicia_jubilacion_cuenta_quien_pasa_a_percibir():
+    from eventos_hogar import calcular_inicia_jubilacion
+
+    # Persona 1 sin monto en t y con monto en t+1 (misma edad/sexo): inicia. Persona 2 ya percibía.
+    t = _con_v2([["V1", 1, 1, 1, 64, 1, 3, 1, 0, 2, 4], ["V1", 1, 2, 2, 70, 3, 0, 0, 1, 2, 4]], [0, 5000])
+    th = _con_v2([["V1", 1, 1, 1, 64, 3, 0, 0, 1, 2, 4], ["V1", 1, 2, 2, 70, 3, 0, 0, 1, 2, 4]], [8000, 5000])
+    resultado = calcular_inicia_jubilacion(t, th, _pares(), 1, (2018, 1), (2018, 2))
+    assert resultado["n_inicia_jubilacion"].tolist() == [1.0]
+
+
+def test_inicia_jubilacion_na_con_monto_desconocido():
+    from eventos_hogar import calcular_inicia_jubilacion
+
+    t = _con_v2([["V1", 1, 1, 1, 64, 1, 3, 1, 0, 2, 4]], [-9])
+    th = _con_v2([["V1", 1, 1, 1, 64, 3, 0, 0, 1, 2, 4]], [8000])
+    resultado = calcular_inicia_jubilacion(t, th, _pares(), 1, (2018, 1), (2018, 2))
+    assert resultado["n_inicia_jubilacion"].isna().all()
+
+
+def test_inicia_jubilacion_usa_componentes_desde_2023t4():
+    from eventos_hogar import calcular_inicia_jubilacion
+
+    t = _con_v2([["V1", 1, 1, 1, 64, 1, 3, 1, 0, 2, 4]], [0])
+    th = _individual([["V1", 1, 1, 1, 64, 3, 0, 0, 4, 2, 4]])
+    th["V2_01_M"], th["V2_02_M"], th["V2_03_M"] = 0, 7000, -9
+    resultado = calcular_inicia_jubilacion(t, th, _pares(), 1, (2023, 3), (2023, 4))
+    # CAT_INAC = 4 (ama de casa) en t+1 no importa: cuenta el monto.
+    assert resultado["n_inicia_jubilacion"].tolist() == [1.0]

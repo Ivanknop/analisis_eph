@@ -6,6 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from categorias_hogar import percepcion_jubilacion_persona
 from panel import TOLERANCIA_EDAD_POR_HORIZONTE
 from perfil_hogar import clasificar_precariedad_persona, clasificar_situacion_escolar, kleene_any_hogar, to_bool
 
@@ -151,6 +152,36 @@ def calcular_se_jubila(individual_t: pd.DataFrame, individual_th: pd.DataFrame,
     resultado = resultado.merge(n_se_jubila, on=["CODUSU", "NRO_HOGAR_t"], how="left")
     resultado["n_se_jubila"] = resultado["n_se_jubila"].fillna(0).astype(int)
     return resultado[["CODUSU", "NRO_HOGAR_t", "NRO_HOGAR_th", "n_se_jubila"]]
+
+
+def _marcas_percepcion(individual: pd.DataFrame, trimestre: tuple[int, int], origen: bool) -> pd.DataFrame:
+    percibe = percepcion_jubilacion_persona(individual, *trimestre)
+    marcas = individual[["CODUSU", "NRO_HOGAR", "CH04", "CH06"]].copy()
+    sin_monto = (percibe == False).fillna(False).to_numpy()  # noqa: E712
+    marcas["ESTADO"] = np.where(sin_monto, 1, 3) if origen else 3
+    marcas["CAT_INAC"] = np.where(percibe.fillna(False).to_numpy(dtype=bool), 1, 0)
+    return marcas
+
+
+def calcular_inicia_jubilacion(individual_t: pd.DataFrame, individual_th: pd.DataFrame, pares_hogar: pd.DataFrame,
+                               h: int, trimestre_t: tuple[int, int], trimestre_th: tuple[int, int]) -> pd.DataFrame:
+    """Por hogar-par: miembros sin monto de jubilación (V2) en `t` emparejados con alguien
+    con monto > 0 en `t+h` (como `calcular_se_jubila`); `NA` con percepción desconocida."""
+    # Desde el ingreso y no desde CAT_INAC, que cambia de significado en 2023T4
+    # (`decisiones.md`). Se reusa el emparejamiento de `calcular_se_jubila` sobre marcas:
+    # "activo" = sin monto en el origen, "jubilado" = con monto.
+    resultado = calcular_se_jubila(_marcas_percepcion(individual_t, trimestre_t, True),
+                                   _marcas_percepcion(individual_th, trimestre_th, False), pares_hogar, h)
+    desconocido = {}
+    for lado, individual, trimestre in (("t", individual_t, trimestre_t), ("th", individual_th, trimestre_th)):
+        na = percepcion_jubilacion_persona(individual, *trimestre).isna()
+        desconocido[lado] = (na.groupby([individual["CODUSU"], individual["NRO_HOGAR"]]).any()
+                             .rename(f"_na_{lado}").rename_axis(["CODUSU", f"NRO_HOGAR_{lado}"]).reset_index())
+    resultado = resultado.merge(desconocido["t"], on=["CODUSU", "NRO_HOGAR_t"], how="left").merge(
+        desconocido["th"], on=["CODUSU", "NRO_HOGAR_th"], how="left")
+    sin_dato = resultado["_na_t"].fillna(False).astype(bool) | resultado["_na_th"].fillna(False).astype(bool)
+    resultado["n_inicia_jubilacion"] = resultado["n_se_jubila"].astype(float).where(~sin_dato)
+    return resultado[["CODUSU", "NRO_HOGAR_t", "NRO_HOGAR_th", "n_inicia_jubilacion"]]
 
 
 def _clasificar_tipo_alta(altas_menor: pd.DataFrame, individual_t: pd.DataFrame,

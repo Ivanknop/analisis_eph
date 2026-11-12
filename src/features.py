@@ -12,7 +12,8 @@ import pandas as pd
 import categorias_hogar as ch
 import cortes_trayectoria as ct
 from contexto_aglomerado import componente_comun_rezagado
-from eventos_hogar import calcular_alta_activo_menor, calcular_se_jubila, calcular_tipologia_perceptores
+from eventos_hogar import (calcular_alta_activo_menor, calcular_inicia_jubilacion, calcular_se_jubila,
+                           calcular_tipologia_perceptores)
 
 CLAVE_PAR = ["CODUSU", "NRO_HOGAR_t", "NRO_HOGAR_th", "ANO4_t", "TRIMESTRE_t"]
 COLUMNAS_PASO = CLAVE_PAR + [
@@ -57,6 +58,11 @@ class Feature:
     @property
     def en_x(self) -> bool:
         return self.rol in ("principal", "componente", "calendario")
+
+
+# Roles fuera de la lista blanca (X_BASE) candidatos a X en el bloque D (`modelos.variantes_bloque_d`).
+# `descartada`: se calcula y se reporta, pero no es candidata a X (`decisiones.md`).
+ROLES_CANDIDATOS_BLOQUE_D = ("ampliada", "geografia")
 
 
 def _f(nombre, bloque, fuente, definicion, **kw) -> Feature:
@@ -134,6 +140,9 @@ CATALOGO_FEATURES: list[Feature] = [
     _f("tasa_altas_bajas_previa_t", "previa", "03_panel", "(n_altas + n_bajas) / miembros del origen, par que termina en t", rol="alternativa", rezago_min=-4, aplica="tiene_par_hasta_t"),
     _f("n_se_jubila_previo_t", "previa", "03_panel + 01_armonizado", "calcular_se_jubila sobre el par que termina en t", rezago_min=-4, aplica="tiene_par_hasta_t"),
     _f("n_alta_activo_menor_previo_t", "previa", "03_panel + 01_armonizado", "calcular_alta_activo_menor sobre el par que termina en t", rezago_min=-4, aplica="tiene_par_hasta_t"),
+    # Candidata a reemplazar a `n_se_jubila_previo_t` (CAT_INAC cambia en 2023T4), descartada: su NA
+    # por -9 en la visita previa existe solo en la era regional (`decisiones.md`).
+    _f("n_inicia_jubilacion_previo_t", "previa", "03_panel + 02_nucleo V2", "calcular_inicia_jubilacion sobre el par que termina en t (sin monto V2 en el origen, con monto en t)", rol="descartada", rezago_min=-4, aplica="tiene_par_hasta_t"),
     _f("tasa_pobreza_aglo_t", "contexto", "02b", "año móvil t-3..t, variante A, peso_hogar_era, mínimo 400 hogares", rezago_min=-3, aplica="con_pares_terminan_en_t"),
     _f("tasa_indigencia_aglo_t", "contexto", "02b", "ídem, indigencia", rezago_min=-3, aplica="con_pares_terminan_en_t"),
     _f("tasa_informalidad_aglo_t", "contexto", "02_nucleo individual", "asalariados con PP07H==2 / asalariados, PONDERA, año móvil", rezago_min=-3, aplica="con_pares_terminan_en_t"),
@@ -150,6 +159,27 @@ CATALOGO_FEATURES: list[Feature] = [
     _f("periodo_intervenido_t", "calendario", "calendario", "2007 <= año de t <= 2015", rol="calendario"),
     _f("cuestionario_2023t4_t", "calendario", "calendario", "t >= 2023T4 (fuentes V* abiertas en componentes); sello de fecha, nunca en X", rol="marca"),
     _f("aglomerado_incorporado_2006t3", "calendario", "calendario", "AGLOMERADO en {38, 91, 93}", rol="calendario"),
+    # Bloque D (05f §3): foto del hogar y del jefe en t, sin montos, con las armonizaciones de
+    # `no_respuesta_modelo.variables_hogar`. Fuera de X_BASE.
+    _f("rama_jefe_t", "ampliada", "01_armonizado PP04B_COD/PP04B_CAES", "13 grandes ramas (CAES 2003 ≤2011T4, CAES-MERCOSUR ≥2012T1, mapeo [inferido]); jefe ocupado", rol="ampliada", aplica="jefe_ocupado"),
+    _f("cno_caracter_jefe_t", "ampliada", "01_armonizado PP04D_COD", "dígitos 1-2 del CNO-2001 del jefe ocupado", rol="ampliada", aplica="jefe_ocupado"),
+    # Escalón en 2023T4 (tabla de continuidad del 07): fuera de X_AMPLIADA antes de ver (c), `decisiones.md`.
+    _f("cno_jerarquia_jefe_t", "ampliada", "01_armonizado PP04D_COD", "dígito 3 del CNO (0-3), jefe ocupado; escalón en 2023T4, fuera de X", rol="alternativa", aplica="jefe_ocupado"),
+    _f("cno_tecnologia_jefe_t", "ampliada", "01_armonizado PP04D_COD", "dígito 4 del CNO (0-3), jefe ocupado", rol="ampliada", aplica="jefe_ocupado"),
+    _f("cno_calificacion_jefe_t", "ampliada", "01_armonizado PP04D_COD", "dígito 5 del CNO (1-4), jefe ocupado", rol="ampliada", aplica="jefe_ocupado"),
+    _f("cobertura_jefe_t", "ampliada", "01_armonizado CH08", "obra_social / prepaga / publica / sin_cobertura (9 → NA)", rol="ampliada"),
+    _f("n_sin_cobertura_t", "ampliada", "01_armonizado CH08", "miembros con CH08 == 4", rol="ampliada"),
+    _f("beneficios_jefe_t", "ampliada", "01_armonizado PP07G1-4", "cantidad de PP07G1-4 == 1 del jefe ocupado asalariado (NA si alguno fuera de {1,2})", rol="ampliada", aplica="jefe_asalariado"),
+    _f("recibo_jefe_t", "ampliada", "01_armonizado PP07K", "PP07K 1-5 del jefe ocupado asalariado (9 → NA)", rol="ampliada", aplica="jefe_asalariado"),
+    _f("sector_jefe_t", "ampliada", "01_armonizado PP04A", "PP04A 1-3 (estatal/privada/otra) del jefe ocupado (9 → NA)", rol="ampliada", aplica="jefe_ocupado"),
+    _f("tamano_establecimiento_jefe_t", "ampliada", "01_armonizado PP04C", "PP04C 1-12 del jefe ocupado (99 → NA); escalón en 2023T4, fuera de X", rol="alternativa", aplica="jefe_ocupado"),
+    _f("ambientes_por_persona_t", "ampliada", "01_armonizado II1, IX_TOT", "II1 / IX_TOT", rol="ampliada"),
+    _f("n_perceptores_jubilacion_t", "ampliada", "02_nucleo V2", "miembros con monto V2 > 0 (V2_M ≤2023T3, V2_0x_M ≥2023T4); NA si alguno desconocido", rol="ampliada"),
+    _f("categoria_inactividad_jefe_t", "ampliada", "01_armonizado CAT_INAC", "CAT_INAC 1-7 del jefe inactivo; cambia de significado en 2023T4, fuera de X", rol="alternativa", aplica="jefe_inactivo"),
+    _f("n_jubilados_t", "ampliada", "01_armonizado CAT_INAC", "miembros con CAT_INAC == 1; cambia de significado en 2023T4, fuera de X", rol="alternativa"),
+    _f("cat_ocup_jefe_t", "ampliada", "01_armonizado CAT_OCUP", "CAT_OCUP del jefe (para las máscaras)", rol="auxiliar"),
+    _f("region_t", "geografia", "05", "REGION del hogar en t (categórica)", rol="geografia"),
+    _f("aglomerado_t", "geografia", "05", "AGLOMERADO del hogar en t (categórica)", rol="geografia"),
 ]
 
 
@@ -235,6 +265,7 @@ class InsumosTrimestre:
     panel_previos: pd.DataFrame
     individual_previo: dict[tuple[int, int], pd.DataFrame] = field(default_factory=dict)
     contexto_aglomerado: pd.DataFrame | None = None
+    variables_hogar: pd.DataFrame | None = None
 
 
 def _por_hogar_t(tabla: pd.DataFrame, columnas: list[str]) -> pd.DataFrame:
@@ -254,6 +285,7 @@ def _foto_en_t(ins: InsumosTrimestre) -> list[pd.DataFrame]:
     estrategias = ch.calcular_estrategias(hogar).reset_index()
     menor = ch.hay_menor_no_asiste(individual).reset_index()
     tipologia = calcular_tipologia_perceptores(ins.hogar, individual)
+    perceptores = ch.perceptores_jubilacion(individual, ins.anio, ins.trimestre)
 
     distancia = ins.distancia.copy()
     peso = distancia["PONDIH"] if "PONDIH" in distancia else distancia["peso_hogar"]
@@ -276,6 +308,7 @@ def _foto_en_t(ins: InsumosTrimestre) -> list[pd.DataFrame]:
         _por_hogar_t(fuentes, [c for c in fuentes.columns if c.startswith("share_")]),
         _por_hogar_t(vivienda, [c for c in vivienda.columns if c not in ch.CLAVE_HOGAR]),
         _por_hogar_t(estrategias, ["recurre_desahorro", "recurre_endeudamiento_formal"]),
+        _por_hogar_t(perceptores, ["n_perceptores_jubilacion"]),
     ]
 
 
@@ -368,7 +401,7 @@ def _hasta_t(ins: InsumosTrimestre, base: pd.DataFrame) -> pd.DataFrame:
     salida = base[claves].copy()
     columnas = ["variacion_simetrica_hasta_t", "variacion_log_hasta_t", "variacion_simetrica_hasta_t_c",
                 "variacion_log_hasta_t_c", "cambio_ae_previo_t", "tasa_altas_bajas_previa_t",
-                "n_se_jubila_previo_t", "n_alta_activo_menor_previo_t"]
+                "n_se_jubila_previo_t", "n_alta_activo_menor_previo_t", "n_inicia_jubilacion_previo_t"]
     previos = _termina_en_t(ins.pares_previos, ins.anio, ins.trimestre)
     if previos.empty:
         return salida.assign(**{c: np.nan for c in columnas}, tiene_par_hasta_t=False)
@@ -392,7 +425,8 @@ def _hasta_t(ins: InsumosTrimestre, base: pd.DataFrame) -> pd.DataFrame:
     eventos = _eventos_previos(ins)
     p = p.merge(eventos, on=["CODUSU", "NRO_HOGAR_origen", "NRO_HOGAR_t", "h"], how="left")
     identidad = (p["identidad_confirmada"] == True).fillna(False)  # noqa: E712
-    for c in ("tasa_altas_bajas_previa_t", "n_se_jubila_previo_t", "n_alta_activo_menor_previo_t"):
+    for c in ("tasa_altas_bajas_previa_t", "n_se_jubila_previo_t", "n_alta_activo_menor_previo_t",
+              "n_inicia_jubilacion_previo_t"):
         p[c] = p[c].astype(float).where(identidad)
     p["tiene_par_hasta_t"] = True
     salida = salida.merge(p[claves + columnas + ["tiene_par_hasta_t"]], on=claves, how="left", validate="one_to_one")
@@ -404,7 +438,7 @@ def _eventos_previos(ins: InsumosTrimestre) -> pd.DataFrame:
     """Altas/bajas (de 03_panel), jubilaciones y altas de activos menores
     sobre los pares de 03_panel que terminan en `t`, por horizonte previo."""
     vacio = pd.DataFrame(columns=["CODUSU", "NRO_HOGAR_origen", "NRO_HOGAR_t", "h", "tasa_altas_bajas_previa_t",
-                                  "n_se_jubila_previo_t", "n_alta_activo_menor_previo_t"])
+                                  "n_se_jubila_previo_t", "n_alta_activo_menor_previo_t", "n_inicia_jubilacion_previo_t"])
     panel = _termina_en_t(ins.panel_previos, ins.anio, ins.trimestre)
     if panel.empty:
         return vacio
@@ -419,12 +453,16 @@ def _eventos_previos(ins: InsumosTrimestre) -> pd.DataFrame:
         tabla["tasa_altas_bajas_previa_t"] = (tabla["n_altas"] + tabla["n_bajas"]) / tabla["n_miembros_origen"]
         jubila = calcular_se_jubila(individual_origen, ins.individual, pares_hogar, int(h_previo))
         menor = calcular_alta_activo_menor(individual_origen, ins.individual, pares_hogar, int(h_previo))
+        inicia = calcular_inicia_jubilacion(individual_origen, ins.individual, pares_hogar, int(h_previo),
+                                            (int(anio_o), int(trimestre_o)), (ins.anio, ins.trimestre))
+        tabla = tabla.merge(inicia, on=["CODUSU", "NRO_HOGAR_t", "NRO_HOGAR_th"], how="left")
         tabla = tabla.merge(jubila, on=["CODUSU", "NRO_HOGAR_t", "NRO_HOGAR_th"], how="left").merge(
             menor[["CODUSU", "NRO_HOGAR_t", "NRO_HOGAR_th", "n_alta_activo_menor"]],
             on=["CODUSU", "NRO_HOGAR_t", "NRO_HOGAR_th"], how="left")
         partes.append(tabla.rename(columns={
             "NRO_HOGAR_t": "NRO_HOGAR_origen", "NRO_HOGAR_th": "NRO_HOGAR_t",
-            "n_se_jubila": "n_se_jubila_previo_t", "n_alta_activo_menor": "n_alta_activo_menor_previo_t"}).assign(h=int(h_previo)))
+            "n_se_jubila": "n_se_jubila_previo_t", "n_alta_activo_menor": "n_alta_activo_menor_previo_t",
+            "n_inicia_jubilacion": "n_inicia_jubilacion_previo_t"}).assign(h=int(h_previo)))
     if not partes:
         return vacio
     return pd.concat(partes, ignore_index=True)[vacio.columns]
@@ -461,6 +499,61 @@ def _contexto(ins: InsumosTrimestre, base: pd.DataFrame) -> pd.DataFrame:
     return salida.merge(por_aglomerado, on="AGLOMERADO_t", how="left", validate="many_to_one")
 
 
+COLUMNAS_AMPLIADAS = [f.nombre for f in CATALOGO_FEATURES if f.bloque == "ampliada" and f.nombre != "n_perceptores_jubilacion_t"]
+
+
+def _codigo_valido(serie: pd.Series, validos) -> pd.Series:
+    numero = pd.to_numeric(serie, errors="coerce").astype(float)
+    return numero.where(numero.isin(list(validos)))
+
+
+def _codigo_texto(serie: pd.Series) -> pd.Series:
+    return serie.astype("Int64").astype("string").astype("object").where(serie.notna(), None)
+
+
+def _bloque_ampliado(ins: InsumosTrimestre, base: pd.DataFrame) -> pd.DataFrame:
+    """Variables del bloque D por par (foto del hogar y del jefe en `t`) desde
+    `ins.variables_hogar` (`no_respuesta_modelo.variables_hogar`); todo NA si no está."""
+    claves = ["CODUSU", "NRO_HOGAR_t", "AGLOMERADO_t"]
+    salida = base[claves].copy()
+    if ins.variables_hogar is None or ins.variables_hogar.empty:
+        return salida.assign(**{c: np.nan for c in COLUMNAS_AMPLIADAS})
+    v = ins.variables_hogar.rename(columns={"NRO_HOGAR": "NRO_HOGAR_t", "AGLOMERADO": "AGLOMERADO_t"})
+    for c in ("NRO_HOGAR_t", "AGLOMERADO_t"):
+        v[c] = pd.to_numeric(v[c], errors="coerce").astype(salida[c].dtype)
+
+    def columna(nombre: str) -> pd.Series:
+        return pd.to_numeric(v[nombre], errors="coerce").astype(float) if nombre in v else pd.Series(np.nan, index=v.index)
+
+    ocupado = columna("ESTADO_jefe").eq(1)
+    asalariado = ocupado & columna("CAT_OCUP_jefe").eq(3)
+    # `variables_hogar` exige solo CAT_OCUP == 3 para beneficios (incluye desocupados con
+    # empleo anterior) y cuenta el 9 de PP07G, que solo aparece en la era regular, como "no".
+    beneficios = pd.DataFrame({i: _codigo_valido(columna(f"PP07G{i}_jefe"), (1, 2))
+                               for i in range(1, 5)})
+    cno = {c: columna(f"{c}_jefe").where(ocupado) for c in ("cno_caracter", "cno_jerarquia", "cno_tecnologia",
+                                                             "cno_calificacion")}
+    ampliado = pd.DataFrame({
+        "CODUSU": v["CODUSU"], "NRO_HOGAR_t": v["NRO_HOGAR_t"], "AGLOMERADO_t": v["AGLOMERADO_t"],
+        "rama_jefe_t": v["rama_jefe"].where(ocupado, None) if "rama_jefe" in v else None,
+        "cno_caracter_jefe_t": _codigo_texto(cno["cno_caracter"]),
+        "cno_jerarquia_jefe_t": cno["cno_jerarquia"], "cno_tecnologia_jefe_t": cno["cno_tecnologia"],
+        "cno_calificacion_jefe_t": cno["cno_calificacion"],
+        "cobertura_jefe_t": v["cobertura_jefe"].astype("object").where(v["cobertura_jefe"].notna(), None),
+        "n_sin_cobertura_t": columna("n_sin_cobertura"),
+        "beneficios_jefe_t": beneficios.eq(1).sum(axis=1).astype(float).where(asalariado & beneficios.notna().all(axis=1)),
+        "recibo_jefe_t": _codigo_texto(_codigo_valido(columna("PP07K_jefe"), range(1, 6)).where(asalariado)),
+        "sector_jefe_t": _codigo_texto(_codigo_valido(columna("PP04A_jefe"), (1, 2, 3)).where(ocupado)),
+        "tamano_establecimiento_jefe_t": _codigo_valido(columna("PP04C_jefe"), range(1, 13)).where(ocupado),
+        "ambientes_por_persona_t": columna("ambientes_por_persona"),
+        "categoria_inactividad_jefe_t": _codigo_texto(_codigo_valido(columna("CAT_INAC_jefe"), range(1, 8))
+                                                      .where(columna("ESTADO_jefe").eq(3))),
+        "n_jubilados_t": columna("n_jubilados"),
+        "cat_ocup_jefe_t": columna("CAT_OCUP_jefe"),
+    })
+    return salida.merge(ampliado, on=claves, how="left", validate="many_to_one")
+
+
 def construir_features_trimestre(ins: InsumosTrimestre) -> pd.DataFrame:
     """Una fila por par de `ins.pares` (sin filtrar, mismo orden), con las
     columnas de paso (clave, filtros, pesos) y todas las del catálogo."""
@@ -474,7 +567,7 @@ def construir_features_trimestre(ins: InsumosTrimestre) -> pd.DataFrame:
     for tabla in _foto_en_t(ins):
         base = base.merge(tabla, on=["CODUSU", "NRO_HOGAR_t"], how="left", validate="many_to_one")
     claves = ["CODUSU", "NRO_HOGAR_t", "AGLOMERADO_t"]
-    for tabla in (_previa_limpia(ins, base), _hasta_t(ins, base), _contexto(ins, base)):
+    for tabla in (_previa_limpia(ins, base), _hasta_t(ins, base), _contexto(ins, base), _bloque_ampliado(ins, base)):
         base = base.merge(tabla, on=claves, how="left", validate="one_to_one")
 
     base["variacion_simetrica_previa"] = base["variacion_simetrica_previa"].astype(float)
@@ -483,6 +576,8 @@ def construir_features_trimestre(ins: InsumosTrimestre) -> pd.DataFrame:
     base["periodo_intervenido_t"] = ct.INTERVENCION_DESDE <= (ins.anio, ins.trimestre) <= ct.INTERVENCION_HASTA
     base["cuestionario_2023t4_t"] = (ins.anio, ins.trimestre) >= ch.TRIMESTRE_CUESTIONARIO_NUEVO
     base["aglomerado_incorporado_2006t3"] = base["AGLOMERADO_t"].isin(AGLOMERADOS_INCORPORADOS_2006T3)
+    for nombre, clave in (("region_t", "REGION_t"), ("aglomerado_t", "AGLOMERADO_t")):
+        base[nombre] = _codigo_texto(pd.to_numeric(base[clave], errors="coerce")) if clave in base else None
     if len(base) != n_original:
         raise ValueError(f"{ins.anio}T{ins.trimestre} h={ins.h}: el armado cambió la cantidad de filas")
     return base
@@ -495,6 +590,10 @@ MASCARAS_APLICA = {
     "con_pares_terminan_en_t": lambda df: df["n_pares_terminan_en_t"] > 0,
     "tiene_previa": lambda df: df["motivo_previa_na_t"].notna() & (df["motivo_previa_na_t"] != "primera_visita"),
     "tiene_par_hasta_t": lambda df: df["tiene_par_hasta_t"].fillna(False).astype(bool),
+    "jefe_ocupado": lambda df: df["condicion_actividad_jefe_t"].eq("ocupado").fillna(False).astype(bool),
+    "jefe_asalariado": lambda df: (df["condicion_actividad_jefe_t"].eq("ocupado").fillna(False)
+                                   & pd.to_numeric(df["cat_ocup_jefe_t"], errors="coerce").eq(3).fillna(False)).astype(bool),
+    "jefe_inactivo": lambda df: df["condicion_actividad_jefe_t"].eq("inactivo").fillna(False).astype(bool),
 }
 
 
@@ -516,5 +615,25 @@ def reporte_na(features: pd.DataFrame, catalogo: list[Feature] = CATALOGO_FEATUR
             fila[f"pct_na_{nombre}"] = 100 * es_na[universo].mean() if n else np.nan
             fila[f"pct_na_estructural_{nombre}"] = 100 * (es_na & ~aplica)[universo].mean() if n else np.nan
             fila[f"pct_na_dato_{nombre}"] = 100 * es_na[universo & aplica].mean() if (universo & aplica).any() else np.nan
+        filas.append(fila)
+    return pd.DataFrame(filas)
+
+
+def na_sello_era(features: pd.DataFrame, catalogo: list[Feature] = CATALOGO_FEATURES,
+                 universo: pd.Series | None = None) -> pd.DataFrame:
+    """Por feature: % de NA de dato (filas donde aplica) en cada era dentro de
+    `universo` (default: todos) y `delta_pp` = |diferencia entre eras|."""
+    universo = pd.Series(True, index=features.index) if universo is None else universo.fillna(False).astype(bool)
+    filas = []
+    for f in catalogo:
+        if f.nombre not in features:
+            continue
+        aplica = MASCARAS_APLICA[f.aplica](features) if f.aplica else pd.Series(True, index=features.index)
+        fila = {"feature": f.nombre, "bloque": f.bloque, "rol": f.rol}
+        for era in ("historica", "regional_2016"):
+            mascara = universo & aplica & (features["era"] == era).to_numpy()
+            fila[f"n_{era}"] = int(mascara.sum())
+            fila[f"pct_na_dato_{era}"] = 100 * features.loc[mascara, f.nombre].isna().mean() if mascara.any() else np.nan
+        fila["delta_pp"] = abs(fila["pct_na_dato_historica"] - fila["pct_na_dato_regional_2016"])
         filas.append(fila)
     return pd.DataFrame(filas)

@@ -170,3 +170,15 @@ def test_columnas_de_pares_traen_las_claves_de_las_dos_puntas():
     claves = {"CODUSU", "NRO_HOGAR_t", "NRO_HOGAR_th", "AGLOMERADO_t", "AGLOMERADO_th", "ANO4_t", "TRIMESTRE_t",
               "ANO4_th", "TRIMESTRE_th"}
     assert claves <= set(nm.COLUMNAS_PARES_PROPENSION)
+
+
+def test_variables_hogar_usa_pp04b_caes_en_2012_2015(tmp_path):
+    for tipo, df in (("hogar", pd.DataFrame({"CODUSU": ["A"], "NRO_HOGAR": [1], "AGLOMERADO": [32], "REGION": [1],
+                                             "MAS_500": ["S"], "IX_TOT": [1]})),
+                     ("individual", pd.DataFrame({"CODUSU": ["A"], "NRO_HOGAR": [1], "CH03": [1], "ESTADO": [1],
+                                                  "PP04B_CAES": [4100.0], "PP04D_COD": [30134.0], "CH08": [1]}))):
+        ruta = tmp_path / tipo / "ANO4=2013" / "TRIMESTRE=2"
+        ruta.mkdir(parents=True)
+        df.to_parquet(ruta / "data.parquet")
+    # 41xx es construcción en CAES-MERCOSUR (vigente desde 2012T1) y electricidad/agua en CAES 2003.
+    assert variables_hogar(2013, 2, tmp_path).iloc[0]["rama_jefe"] == "construccion"
