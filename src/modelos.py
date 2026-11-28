@@ -333,6 +333,61 @@ def ajustar_lineal(matriz: pd.DataFrame, y: pd.Series, peso: pd.Series, objetivo
     return estimador
 
 
+def _con_warm_start(estimador) -> bool:
+    # Ridge es de forma cerrada (no tiene `warm_start`); liblinear (L1 logística) lo ignora
+    # según la documentación de sklearn: ahí el ajuste es igual al de en frío.
+    if "warm_start" not in estimador.get_params():
+        return False
+    estimador.set_params(warm_start=True)
+    return True
+
+
+def _fijar_fuerza(estimador, penalizacion: str, fuerza: float, n: int) -> None:
+    if penalizacion == "ridge":
+        estimador.set_params(alpha=fuerza)
+    elif penalizacion == "lasso":
+        estimador.set_params(alpha=fuerza / n)
+    else:
+        estimador.set_params(C=1 / fuerza)
+
+
+def perdidas_fuerzas_lineal(matriz_es: pd.DataFrame, y_es: pd.Series, peso_es: pd.Series, matriz_val: pd.DataFrame,
+                            y_val: pd.Series, objetivo_modelado: str, penalizacion: str,
+                            warm_start: bool = False) -> tuple[dict, dict]:
+    """Pérdida de validación y (coef, intercepto) por fuerza de `FUERZAS_LINEAL`. Con
+    `warm_start`, de la fuerza mayor a la menor, cada ajuste arranca del anterior."""
+    perdidas, coeficientes = {}, {}
+    if not warm_start:
+        for fuerza in FUERZAS_LINEAL:
+            estimador = ajustar_lineal(matriz_es, y_es, peso_es, objetivo_modelado, penalizacion, fuerza)
+            perdidas[fuerza] = perdida(y_val, _predecir_lineal(estimador, matriz_val, objetivo_modelado), objetivo_modelado)
+            coeficientes[fuerza] = (np.copy(estimador.coef_), np.copy(estimador.intercept_))
+        return perdidas, coeficientes
+    # De la penalización más fuerte (solución casi nula) a la más débil: es el orden del camino
+    # de regularización, en el que cada solución queda cerca de la siguiente.
+    estimador = _estimador_lineal(objetivo_modelado, penalizacion, FUERZAS_LINEAL[-1], len(matriz_es))
+    _con_warm_start(estimador)
+    objetivo = y_es.astype(int) if va.es_clasificacion(objetivo_modelado) else y_es.astype(float)
+    for fuerza in sorted(FUERZAS_LINEAL, reverse=True):
+        _fijar_fuerza(estimador, penalizacion, fuerza, len(matriz_es))
+        estimador.fit(matriz_es.to_numpy(), objetivo.to_numpy(), sample_weight=peso_es.astype(float).to_numpy())
+        perdidas[fuerza] = perdida(y_val, _predecir_lineal(estimador, matriz_val, objetivo_modelado), objetivo_modelado)
+        coeficientes[fuerza] = (np.copy(estimador.coef_), np.copy(estimador.intercept_))
+    return {f: perdidas[f] for f in FUERZAS_LINEAL}, coeficientes
+
+
+def ajustar_lineal_desde(matriz: pd.DataFrame, y: pd.Series, peso: pd.Series, objetivo_modelado: str,
+                         penalizacion: str, fuerza: float, inicial: tuple | None = None):
+    """`ajustar_lineal` arrancando de los coeficientes `inicial` (warm start) si la
+    forma coincide y el estimador lo admite; si no, en frío."""
+    estimador = _estimador_lineal(objetivo_modelado, penalizacion, fuerza, len(matriz))
+    if inicial is not None and np.shape(inicial[0])[-1] == matriz.shape[1] and _con_warm_start(estimador):
+        estimador.coef_, estimador.intercept_ = np.copy(inicial[0]), np.copy(inicial[1])
+    objetivo = y.astype(int) if va.es_clasificacion(objetivo_modelado) else y.astype(float)
+    estimador.fit(matriz.to_numpy(), objetivo.to_numpy(), sample_weight=peso.astype(float).to_numpy())
+    return estimador
+
+
 def _predecir_lineal(estimador, matriz: pd.DataFrame, objetivo_modelado: str) -> np.ndarray:
     if va.es_clasificacion(objetivo_modelado):
         return estimador.predict_proba(matriz.to_numpy())[:, 1]
@@ -412,10 +467,10 @@ def _y(pares: pd.DataFrame, objetivo_modelado: str, variable: str) -> pd.Series:
 
 @va.solo_train
 def entrenar_fold(train_fold: pd.DataFrame, configuracion: Configuracion, fuerza: float | None = None,
-                  peso: pd.Series | None = None) -> ModeloAjustado:
+                  peso: pd.Series | None = None, warm_start_lineal: bool = False) -> ModeloAjustado:
     """Ajusta `configuracion` sobre `train_fold` (ya filtrado), con `peso` de muestra
-    (1 si es None): validación interna (sin ponderar) y reajuste final sobre todo
-    `train_fold`. `None` si la validación interna no es utilizable."""
+    (1 si es None): validación interna y reajuste final sobre todo `train_fold`.
+    `None` si la validación interna no es utilizable."""
     objetivo, variable, columnas = configuracion.objetivo_modelado, configuracion.variable, list(configuracion.columnas)
     y = _y(train_fold, objetivo, variable)
     peso = pd.Series(1.0, index=train_fold.index) if peso is None else peso.astype(float).reindex(train_fold.index)
@@ -457,24 +512,29 @@ def entrenar_fold(train_fold: pd.DataFrame, configuracion: Configuracion, fuerza
     if configuracion.tecnica != "lineal_regularizado":
         raise ValueError(f"técnica desconocida: {configuracion.tecnica}")
     tipos = clasificar_columnas_lineal(train_fold, columnas)
+    inicial = None
     if fuerza is None:
         prep_es = va.ajustar_preprocesamiento_lineal(train_fold[mascara_es], tipos["share"], tipos["continua"],
                                                      tipos["binaria"], tipos["categorica"])
         matriz_es = va.aplicar_preprocesamiento_lineal(prep_es, train_fold[mascara_es])
         matriz_val = va.aplicar_preprocesamiento_lineal(prep_es, train_fold[mascara_val])
-        perdidas = {}
-        for candidata in FUERZAS_LINEAL:
-            estimador = ajustar_lineal(matriz_es, y[mascara_es], peso[mascara_es], objetivo,
-                                       configuracion.penalizacion, candidata)
-            perdidas[candidata] = perdida(y[mascara_val], _predecir_lineal(estimador, matriz_val, objetivo), objetivo)
+        perdidas, coeficientes = perdidas_fuerzas_lineal(matriz_es, y[mascara_es], peso[mascara_es], matriz_val,
+                                                         y[mascara_val], objetivo, configuracion.penalizacion,
+                                                         warm_start_lineal)
         fuerza = min(perdidas, key=perdidas.get)
+        if warm_start_lineal:
+            inicial = coeficientes[fuerza]
         info.update(perdida_validacion=perdidas[fuerza], perdidas_validacion=perdidas,
                     fuerza_en_borde=fuerza in (FUERZAS_LINEAL[0], FUERZAS_LINEAL[-1]))
     preprocesamiento = va.ajustar_preprocesamiento_lineal(train_fold, tipos["share"], tipos["continua"],
                                                           tipos["binaria"], tipos["categorica"])
     matriz = va.aplicar_preprocesamiento_lineal(preprocesamiento, train_fold)
-    estimador = ajustar_lineal(matriz, y, peso, objetivo, configuracion.penalizacion, fuerza)
-    info.update(fuerza=fuerza, n_columnas_lineal=matriz.shape[1], segundos=time.time() - t0)
+    if warm_start_lineal:
+        estimador = ajustar_lineal_desde(matriz, y, peso, objetivo, configuracion.penalizacion, fuerza, inicial)
+    else:
+        estimador = ajustar_lineal(matriz, y, peso, objetivo, configuracion.penalizacion, fuerza)
+    info.update(fuerza=fuerza, n_columnas_lineal=matriz.shape[1], segundos=time.time() - t0,
+                warm_start=warm_start_lineal)
     return ModeloAjustado("lineal_regularizado", objetivo, columnas, estimador, preprocesamiento, info)
 
 
@@ -613,7 +673,8 @@ def correr_configuracion(pares: pd.DataFrame, folds: list[int], configuracion: C
                          notebook_origen: str, rehacer: bool = False,
                          fuerzas: dict[int, float] | None = None,
                          pesos_externos: dict[int, pd.Series] | None = None,
-                         guardar_modelo: bool = False, compacto: bool = False) -> pd.DataFrame:
+                         guardar_modelo: bool = False, compacto: bool = False,
+                         warm_start_lineal: bool = False) -> pd.DataFrame:
     """Entrena y escribe en `raiz` cada fold de `folds` (con pesos de `peso_train_fold`
     y, si `guardar_modelo`, el booster), salteando los completos salvo `rehacer`.
     `compacto`: float32 y zstd. Una fila por fold con el registro del ajuste."""
@@ -642,7 +703,8 @@ def correr_configuracion(pares: pd.DataFrame, folds: list[int], configuracion: C
                 continue
             externos = None if pesos_externos is None else pesos_externos.get(anio)
             peso = peso_train_fold(pares, anio, train, configuracion, externos)
-            modelo = entrenar_fold(train, configuracion, None if fuerzas is None else fuerzas[anio], peso)
+            opciones = {"warm_start_lineal": True} if warm_start_lineal else {}
+            modelo = entrenar_fold(train, configuracion, None if fuerzas is None else fuerzas[anio], peso, **opciones)
             if modelo is None:
                 filas.append({**base, "omitido": "sin_validacion_interna", "reanudado": False})
                 continue

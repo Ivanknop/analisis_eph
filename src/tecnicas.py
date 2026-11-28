@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import threading
 import time
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -52,14 +53,94 @@ GRILLAS: dict[str, list[dict]] = {
     "random_forest": [{"max_features": f, "min_samples_leaf": m} for f in (0.2, 0.4) for m in (5, 20, 50, 200)],
     "xgboost": [{"max_depth": d, "min_child_weight": w, "colsample_bytree": c}
                 for d in (4, 6) for w in (10, 100) for c in (0.6, 0.9)],
-    "ebm": [{"interactions": i, "max_leaves": m} for i in (0, 10) for m in (2, 3)],
+    # Desvío del preregistro por costo (`decisiones.md`): `max_leaves` en el valor por defecto de interpret-core.
+    "ebm": [{"interactions": i} for i in (0, 10)],
     "perceptron": [{"capas": c, "alpha": a, "learning_rate_init": lr}
                    for c in ((64,), (128, 64)) for a in (1e-4, 1e-2) for lr in (1e-3, 3e-3)],
     "gb_cuantilico": mo.GRILLA_GB,
 }
-# Elección de la etapa de grilla del 09b (validación interna de los 6 últimos folds), por
-# (técnica, objetivo, h). Vacío hasta que corra esa etapa.
-HIPERPARAMETROS_TECNICA: dict[tuple[str, str, int], dict] = {}
+# Parámetros de cada grilla en orden, para marcar la elegida en un borde (solo los de 3 o más valores:
+# con 2 valores cualquier elección es un extremo).
+PARAMETROS_ORDENADOS = {"arbol_decision": ("max_depth", "min_samples_leaf"), "knn": ("n_vecinos",),
+                        "random_forest": ("max_features", "min_samples_leaf"),
+                        "xgboost": ("max_depth", "min_child_weight", "colsample_bytree"),
+                        "ebm": ("interactions",), "perceptron": ("alpha", "learning_rate_init"),
+                        "gb_cuantilico": ("num_leaves", "min_data_in_leaf", "feature_fraction"),
+                        "gb_decaimiento": ("vida_media",)}
+SEMILLAS_POR_K = {1: (), 3: mo.SEMILLAS_BLOQUE_D[:3], 5: mo.SEMILLAS_X_PRINCIPAL}
+
+
+def semillas_tecnica(tecnica: str) -> tuple:
+    """Semillas de los folds de `tecnica` según `K_TECNICA` (K = 1: la semilla por defecto)."""
+    return SEMILLAS_POR_K[K_TECNICA[tecnica]]
+
+
+def grilla_tecnica(tecnica: str, objetivo_modelado: str, h: int) -> list[dict]:
+    """Grilla de selección de `tecnica` para (objetivo, h): `GRILLAS`, × cuantiles en el
+    cuantílico, y las vidas medias sobre `HIPERPARAMETROS_GB` en el decaimiento."""
+    if tecnica == "gb_decaimiento":
+        return [{**mo.HIPERPARAMETROS_GB[(objetivo_modelado, h)], "vida_media": v} for v in VIDAS_MEDIAS]
+    if tecnica == "gb_cuantilico":
+        return [{**g, "cuantil": q} for q in CUANTILES for g in GRILLAS[tecnica]]
+    return list(GRILLAS[tecnica])
+
+
+# Elección de la etapa de grilla del 09b (validación interna de los 6 últimos folds, 2026-11-14), por
+# (técnica, objetivo, h). Decaimiento con ∞ elegido (entrada y permanencia h=4): vida media 4, la que corrió
+# en los folds como lectura descriptiva (preregistro).
+HIPERPARAMETROS_TECNICA: dict[tuple[str, str, int], dict] = {
+    ('arbol_decision', 'entrada', 1): {'max_depth': 6, 'min_samples_leaf': 100},
+    ('arbol_decision', 'entrada', 4): {'max_depth': 6, 'min_samples_leaf': 100},
+    ('arbol_decision', 'permanencia', 1): {'max_depth': 6, 'min_samples_leaf': 1000},
+    ('arbol_decision', 'permanencia', 4): {'max_depth': 6, 'min_samples_leaf': 100},
+    ('arbol_decision', 'trayectoria', 1): {'max_depth': 6, 'min_samples_leaf': 100},
+    ('arbol_decision', 'trayectoria', 4): {'max_depth': 6, 'min_samples_leaf': 100},
+    ('ebm', 'entrada', 1): {'interactions': 10},
+    ('ebm', 'entrada', 4): {'interactions': 10},
+    ('ebm', 'permanencia', 1): {'interactions': 10},
+    ('ebm', 'permanencia', 4): {'interactions': 10},
+    ('ebm', 'trayectoria', 1): {'interactions': 10},
+    ('ebm', 'trayectoria', 4): {'interactions': 0},
+    ('gb_decaimiento', 'entrada', 1): {'num_leaves': 15, 'min_data_in_leaf': 1000, 'feature_fraction': 0.6, 'vida_media': 8.0},
+    ('gb_decaimiento', 'entrada', 4): {'num_leaves': 15, 'min_data_in_leaf': 1000, 'feature_fraction': 0.6, 'vida_media': 4.0},
+    ('gb_decaimiento', 'permanencia', 1): {'num_leaves': 15, 'min_data_in_leaf': 100, 'feature_fraction': 0.9, 'vida_media': 8.0},
+    ('gb_decaimiento', 'permanencia', 4): {'num_leaves': 15, 'min_data_in_leaf': 100, 'feature_fraction': 0.6, 'vida_media': 4.0},
+    ('gb_decaimiento', 'trayectoria', 1): {'num_leaves': 63, 'min_data_in_leaf': 100, 'feature_fraction': 0.9, 'vida_media': 8.0},
+    ('gb_decaimiento', 'trayectoria', 4): {'num_leaves': 15, 'min_data_in_leaf': 100, 'feature_fraction': 0.6, 'vida_media': 2.0},
+    ('knn', 'entrada', 1): {'n_vecinos': 100, 'ponderacion': 'distancia'},
+    ('knn', 'entrada', 4): {'n_vecinos': 100, 'ponderacion': 'distancia'},
+    ('knn', 'permanencia', 1): {'n_vecinos': 100, 'ponderacion': 'distancia'},
+    ('knn', 'permanencia', 4): {'n_vecinos': 100, 'ponderacion': 'distancia'},
+    ('knn', 'trayectoria', 1): {'n_vecinos': 100, 'ponderacion': 'distancia'},
+    ('knn', 'trayectoria', 4): {'n_vecinos': 100, 'ponderacion': 'distancia'},
+    ('perceptron', 'entrada', 1): {'capas': (128, 64), 'alpha': 0.01, 'learning_rate_init': 0.003},
+    ('perceptron', 'entrada', 4): {'capas': (128, 64), 'alpha': 0.01, 'learning_rate_init': 0.001},
+    ('perceptron', 'permanencia', 1): {'capas': (128, 64), 'alpha': 0.01, 'learning_rate_init': 0.003},
+    ('perceptron', 'permanencia', 4): {'capas': (128, 64), 'alpha': 0.0001, 'learning_rate_init': 0.003},
+    ('perceptron', 'trayectoria', 1): {'capas': (128, 64), 'alpha': 0.0001, 'learning_rate_init': 0.003},
+    ('perceptron', 'trayectoria', 4): {'capas': (128, 64), 'alpha': 0.0001, 'learning_rate_init': 0.003},
+    ('random_forest', 'entrada', 1): {'max_features': 0.2, 'min_samples_leaf': 20},
+    ('random_forest', 'entrada', 4): {'max_features': 0.2, 'min_samples_leaf': 20},
+    ('random_forest', 'permanencia', 1): {'max_features': 0.2, 'min_samples_leaf': 20},
+    ('random_forest', 'permanencia', 4): {'max_features': 0.4, 'min_samples_leaf': 50},
+    ('random_forest', 'trayectoria', 1): {'max_features': 0.2, 'min_samples_leaf': 5},
+    ('random_forest', 'trayectoria', 4): {'max_features': 0.2, 'min_samples_leaf': 5},
+    ('xgboost', 'entrada', 1): {'max_depth': 6, 'min_child_weight': 100, 'colsample_bytree': 0.6},
+    ('xgboost', 'entrada', 4): {'max_depth': 6, 'min_child_weight': 10, 'colsample_bytree': 0.6},
+    ('xgboost', 'permanencia', 1): {'max_depth': 4, 'min_child_weight': 10, 'colsample_bytree': 0.6},
+    ('xgboost', 'permanencia', 4): {'max_depth': 4, 'min_child_weight': 10, 'colsample_bytree': 0.9},
+    ('xgboost', 'trayectoria', 1): {'max_depth': 6, 'min_child_weight': 100, 'colsample_bytree': 0.9},
+    ('xgboost', 'trayectoria', 4): {'max_depth': 4, 'min_child_weight': 100, 'colsample_bytree': 0.9},
+}
+# El cuantílico elige una combinación por cuantil (trayectoria, h, cuantil).
+HIPERPARAMETROS_CUANTILICO: dict[tuple[str, int, float], dict] = {
+    ('trayectoria', 1, 0.1): {'num_leaves': 63, 'min_data_in_leaf': 1000, 'feature_fraction': 0.9, 'cuantil': 0.1},
+    ('trayectoria', 1, 0.5): {'num_leaves': 63, 'min_data_in_leaf': 100, 'feature_fraction': 0.6, 'cuantil': 0.5},
+    ('trayectoria', 1, 0.9): {'num_leaves': 63, 'min_data_in_leaf': 100, 'feature_fraction': 0.6, 'cuantil': 0.9},
+    ('trayectoria', 4, 0.1): {'num_leaves': 15, 'min_data_in_leaf': 1000, 'feature_fraction': 0.9, 'cuantil': 0.1},
+    ('trayectoria', 4, 0.5): {'num_leaves': 15, 'min_data_in_leaf': 100, 'feature_fraction': 0.9, 'cuantil': 0.5},
+    ('trayectoria', 4, 0.9): {'num_leaves': 63, 'min_data_in_leaf': 100, 'feature_fraction': 0.6, 'cuantil': 0.9},
+}
 
 
 def preparar_x_arbol(pares: pd.DataFrame, columnas: list[str]) -> pd.DataFrame:
@@ -230,9 +311,17 @@ def _validar_uno(tecnica: str, x_es, y_es: pd.Series, peso_es: pd.Series, x_val,
         yv, wv = y_es.to_numpy(dtype=float), peso_es.to_numpy(dtype=float)
         mejor_perdida, mejor_epoca = np.inf, 0
         for epoca in range(1, MAX_EPOCAS_PERCEPTRON + 1):
-            _epoca_perceptron(estimador, x_es, yv, wv, objetivo_modelado)
+            try:
+                _epoca_perceptron(estimador, x_es, yv, wv, objetivo_modelado)
+            except ValueError as error:
+                # sklearn corta con "non-finite parameter weights" cuando el ajuste diverge.
+                if "non-finite" not in str(error):
+                    raise
+                return np.nan, None
             perdida = _perdida(y_val, _predecir_uno(tecnica, estimador, x_val, objetivo_modelado, hiper),
                                objetivo_modelado, hiper)
+            if not np.isfinite(perdida):
+                return np.nan, None
             if perdida < mejor_perdida:
                 mejor_perdida, mejor_epoca = perdida, epoca
             elif epoca - mejor_epoca >= PACIENCIA_PERCEPTRON:
@@ -314,6 +403,8 @@ def ajustar_tecnica(train_fold: pd.DataFrame, configuracion: mo.Configuracion,
         for semilla in _semillas(configuracion):
             perdida, mejor = _validar_uno(tecnica, x_es, y[mascara_es], peso_es, x_val, y[mascara_val], objetivo,
                                           hiper, semilla)
+            if mejor is None:
+                raise FloatingPointError(f"{tecnica}: el ajuste diverge en la validación interna (semilla {semilla})")
             # Las épocas del perceptrón no se reescalan: cada época ya recorre todas las filas del reajuste.
             iteraciones[semilla] = mejor if tecnica == "perceptron" else mo.iteraciones_reajuste(
                 mejor, info["n_es"], info["n_final"])
@@ -348,8 +439,36 @@ def predecir_tecnica(modelo: mo.ModeloAjustado, pares: pd.DataFrame) -> pd.Serie
     return pd.Series(_recortar(prediccion, modelo.tecnica, modelo.objetivo_modelado), index=pares.index)
 
 
+class AvisosConvergencia:
+    """Contexto que registra los avisos de convergencia (sklearn y otros `*Convergence*`)
+    emitidos adentro: `n` y el primer mensaje en `mensaje`."""
+
+    def __enter__(self) -> "AvisosConvergencia":
+        self._contexto = warnings.catch_warnings(record=True)
+        self._avisos = self._contexto.__enter__()
+        warnings.simplefilter("always")
+        return self
+
+    def __exit__(self, *excepcion) -> None:
+        convergencia = [a for a in self._avisos if "onvergence" in a.category.__name__ or "converge" in str(a.message)]
+        self._contexto.__exit__(*excepcion)
+        self.n = len(convergencia)
+        self.mensaje = str(convergencia[0].message)[:200] if convergencia else ""
+
+
+@va.solo_train
+def ajustar_tecnica_con_avisos(train_fold: pd.DataFrame, configuracion: mo.Configuracion,
+                               peso: pd.Series | None = None) -> mo.ModeloAjustado | None:
+    """`ajustar_tecnica` con los avisos de convergencia en `info` (`avisos_convergencia`, `aviso`)."""
+    with AvisosConvergencia() as avisos:
+        modelo = ajustar_tecnica(train_fold, configuracion, peso)
+    if modelo is not None:
+        modelo.info.update(avisos_convergencia=avisos.n, aviso=avisos.mensaje)
+    return modelo
+
+
 for _tecnica in TECNICAS_NUEVAS:
-    mo.TECNICAS_EXTRA[_tecnica] = (ajustar_tecnica, predecir_tecnica)
+    mo.TECNICAS_EXTRA[_tecnica] = (ajustar_tecnica_con_avisos, predecir_tecnica)
 
 
 def configuracion_tecnica(tecnica: str, objetivo_modelado: str, h: int, hiper: dict | None = None,
@@ -390,15 +509,17 @@ def perdida_validacion_fold(train_fold: pd.DataFrame, configuracion: mo.Configur
     for indice, hiper in enumerate(grilla):
         t0 = time.time()
         peso_es = peso_decaimiento(parte_es, hiper.get("vida_media"))
-        resultados = [_validar_uno(tecnica, x_es, y[mascara_es], peso_es, x_val, y[mascara_val], objetivo, hiper,
-                                   semilla, cache) for semilla in _semillas(configuracion)]
+        with AvisosConvergencia() as avisos:
+            resultados = [_validar_uno(tecnica, x_es, y[mascara_es], peso_es, x_val, y[mascara_val], objetivo, hiper,
+                                       semilla, cache) for semilla in _semillas(configuracion)]
         mejores = [m for _, m in resultados if m is not None]
         filas.append({"tecnica": tecnica, "objetivo_modelado": objetivo, "h": configuracion.h,
                       "anio_validacion": anio_validacion, "combinacion": indice, "hiperparametros": str(hiper),
                       "perdida_validacion": float(np.mean([p for p, _ in resultados])),
                       "mejor_iteracion": float(np.mean(mejores)) if mejores else np.nan,
                       "n_es": int(mascara_es.sum()), "n_validacion": int(mascara_val.sum()),
-                      "segundos": time.time() - t0, "segundos_matrices": segundos_matrices})
+                      "segundos": time.time() - t0, "segundos_matrices": segundos_matrices,
+                      "avisos_convergencia": avisos.n, "aviso": avisos.mensaje})
     return pd.DataFrame(filas)
 
 
@@ -415,16 +536,64 @@ def elegir_hiperparametros_tecnica(pares: pd.DataFrame, folds: list[int], tecnic
     return pd.concat(partes, ignore_index=True)
 
 
+def _hiper(texto: str) -> dict:
+    import ast
+
+    return ast.literal_eval(texto)
+
+
 def resumir_grilla(tabla: pd.DataFrame) -> pd.DataFrame:
-    """Por (técnica, objetivo, h, combinación): pérdida media entre folds, rango y segundos;
-    `elegida` = la de menor pérdida media."""
-    claves = ["tecnica", "objetivo_modelado", "h"]
+    """Por (técnica, objetivo, h, cuantil, combinación): pérdida media entre folds, rango, segundos y
+    `diverge` (alguna pérdida no finita); `elegida` = menor pérdida media entre las que no divergen,
+    con `en_borde` (parámetros de 3+ valores en un extremo) e `iteraciones_en_tope`."""
+    tabla = tabla.copy()
+    tabla["cuantil"] = [_hiper(t).get("cuantil", np.nan) for t in tabla["hiperparametros"]]
+    tabla["grupo"] = tabla["cuantil"].map(lambda q: "" if pd.isna(q) else str(q))
+    claves = ["tecnica", "objetivo_modelado", "h", "grupo"]
     resumen = tabla.groupby([*claves, "combinacion", "hiperparametros"], as_index=False).agg(
         perdida_media=("perdida_validacion", "mean"), perdida_min=("perdida_validacion", "min"),
         perdida_max=("perdida_validacion", "max"), mejor_iteracion_media=("mejor_iteracion", "mean"),
-        segundos=("segundos", "sum"), n_folds=("anio_test", "nunique"))
-    resumen["elegida"] = resumen.groupby(claves)["perdida_media"].transform("min") == resumen["perdida_media"]
+        mejor_iteracion_max=("mejor_iteracion", "max"), segundos=("segundos", "sum"),
+        n_folds=("anio_test", "nunique"),
+        n_no_finitas=("perdida_validacion", lambda v: int((~np.isfinite(v.astype(float))).sum())))
+    resumen["diverge"] = resumen["n_no_finitas"] > 0
+    candidata = resumen["perdida_media"].where(~resumen["diverge"])
+    resumen["elegida"] = candidata.notna() & (candidata == candidata.groupby([resumen[c] for c in claves]).transform("min"))
+    resumen["en_borde"] = ""
+    for indice, fila in resumen[resumen["elegida"]].iterrows():
+        resumen.at[indice, "en_borde"] = ",".join(parametros_en_borde(fila["tecnica"], _hiper(fila["hiperparametros"])))
+    tope = {"xgboost": mo.MAX_ITERACIONES_GB, "gb_cuantilico": mo.MAX_ITERACIONES_GB,
+            "gb_decaimiento": mo.MAX_ITERACIONES_GB, "perceptron": MAX_EPOCAS_PERCEPTRON}
+    resumen["iteraciones_en_tope"] = resumen["mejor_iteracion_max"] >= resumen["tecnica"].map(tope).fillna(np.inf)
     return resumen
+
+
+def parametros_en_borde(tecnica: str, hiper: dict) -> list[str]:
+    """Parámetros de `PARAMETROS_ORDENADOS` con 3 o más valores en la grilla cuyo valor en
+    `hiper` es un extremo (en el decaimiento, ∞ cuenta como el extremo mayor)."""
+    if tecnica == "gb_decaimiento":
+        grilla = [{"vida_media": v} for v in VIDAS_MEDIAS]
+    else:
+        grilla = GRILLAS.get(tecnica, [])
+    borde = []
+    for parametro in PARAMETROS_ORDENADOS.get(tecnica, ()):
+        valores = sorted({np.inf if g.get(parametro) is None else g[parametro] for g in grilla if parametro in g})
+        valor = np.inf if hiper.get(parametro, 0) is None else hiper.get(parametro)
+        if len(valores) >= 3 and valor in (valores[0], valores[-1]):
+            borde.append(parametro)
+    return borde
+
+
+def elegidas(resumen: pd.DataFrame) -> dict[tuple, dict]:
+    """(técnica, objetivo, h, cuantil o None) -> hiperparámetros elegidos en `resumir_grilla`."""
+    resultado = {}
+    for _, fila in resumen[resumen["elegida"]].iterrows():
+        hiper = _hiper(fila["hiperparametros"])
+        clave = (fila["tecnica"], fila["objetivo_modelado"], int(fila["h"]), hiper.get("cuantil"))
+        if clave in resultado:
+            continue
+        resultado[clave] = hiper
+    return resultado
 
 
 @va.solo_train
@@ -470,6 +639,22 @@ def metricas_alerta(y: np.ndarray, puntaje: np.ndarray, umbral_caida: float, fra
     return {"precision": float(caida[alertados].mean()), "tasa_base": float(caida.mean()),
             "captura": float(caida[alertados].sum() / caida.sum()) if caida.any() else np.nan,
             "n_alerta": n_alerta}
+
+
+def metricas_alerta_ponderada(y: np.ndarray, puntaje: np.ndarray, umbral_caida: float, peso: np.ndarray,
+                              fraccion: float = 0.10) -> dict:
+    """`metricas_alerta` con `peso` (bootstrap): alerta = filas de menor `puntaje` hasta
+    acumular `fraccion` del peso total; precisión, captura y tasa base ponderadas."""
+    y, puntaje, peso = (np.asarray(v, dtype=float) for v in (y, puntaje, peso))
+    caida = (y <= umbral_caida).astype(float)
+    orden = np.argsort(puntaje, kind="stable")
+    acumulado = np.cumsum(peso[orden])
+    alertados = orden[acumulado <= fraccion * peso.sum()]
+    total, peso_caidas = peso.sum(), float(np.sum(peso * caida))
+    peso_alerta = float(peso[alertados].sum())
+    return {"precision": float(np.sum(peso[alertados] * caida[alertados]) / peso_alerta) if peso_alerta else np.nan,
+            "captura": float(np.sum(peso[alertados] * caida[alertados]) / peso_caidas) if peso_caidas else np.nan,
+            "tasa_base": peso_caidas / total if total else np.nan}
 
 
 class PicoMemoria:

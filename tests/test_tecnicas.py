@@ -13,7 +13,8 @@ import tecnicas as tc
 import validacion as va
 from test_modelos import COLUMNAS, _pares
 
-FUNCIONES_TECNICAS = ["ajustar_cuantiles_decil", "ajustar_tecnica", "elegir_hiperparametros_tecnica",
+FUNCIONES_TECNICAS = ["ajustar_cuantiles_decil", "ajustar_tecnica", "ajustar_tecnica_con_avisos",
+                      "elegir_hiperparametros_tecnica",
                       "matrices_tecnica", "medir_costo", "perdida_validacion_fold"]
 HIPER_PRUEBA = {
     "arbol_decision": {"max_depth": 3, "min_samples_leaf": 20},
@@ -63,7 +64,7 @@ def test_funciones_de_tecnicas_rechazan_holdout_y_embargo(nombre, particion):
 def test_todas_las_tecnicas_nuevas_pasan_por_el_registro_con_candado():
     assert set(mo.TECNICAS_EXTRA) == set(tc.TECNICAS_NUEVAS) == set(tc.ENTRADA) == set(tc.K_TECNICA)
     for ajustar, _ in mo.TECNICAS_EXTRA.values():
-        assert ajustar is va.FUNCIONES_SOLO_TRAIN["ajustar_tecnica"]
+        assert ajustar is va.FUNCIONES_SOLO_TRAIN["ajustar_tecnica_con_avisos"]
 
 
 # El lote del perceptrón (1024) supera el tamaño de los trains sintéticos: sklearn lo recorta y avisa.
@@ -215,7 +216,8 @@ def test_configuracion_tecnica_usa_x_principal_y_el_hash_distingue_hiperparametr
 
 def test_grillas_del_preregistro():
     assert {t: len(g) for t, g in tc.GRILLAS.items()} == {"arbol_decision": 8, "knn": 8, "random_forest": 8, "xgboost": 8,
-                                                         "ebm": 4, "perceptron": 8, "gb_cuantilico": 8}
+                                                         "ebm": 2, "perceptron": 8, "gb_cuantilico": 8}
+    assert tc.GRILLAS["ebm"] == [{"interactions": 0}, {"interactions": 10}]
     assert tc.VIDAS_MEDIAS == (2.0, 4.0, 8.0, None) and tc.CUANTILES == (0.1, 0.5, 0.9)
     assert tc.K_TECNICA["gb_decaimiento"] == len(mo.SEMILLAS_X_PRINCIPAL)
 
@@ -262,3 +264,71 @@ def test_medir_costo_devuelve_validacion_y_fold_completo(pares_h1, tmp_path, mon
     costo = tc.medir_costo(pares_h1, 2021, "arbol_decision", "entrada", 1, tmp_path, Path("."), "test")
     assert costo["medicion"].tolist() == ["validacion", "validacion", "fold_completo"]
     assert costo.loc[2, "bytes_parquet"] > 0 and costo["segundos"].notna().all()
+
+
+def test_resumen_de_grilla_descarta_divergentes_y_marca_bordes():
+    filas = [{"tecnica": "knn", "objetivo_modelado": "entrada", "h": 1, "anio_test": a, "combinacion": i,
+              "hiperparametros": str(g), "perdida_validacion": v, "mejor_iteracion": np.nan, "segundos": 1.0}
+             for a in (2021, 2022) for i, (g, v) in enumerate([({"n_vecinos": 25, "ponderacion": "uniforme"}, 0.30),
+                                                                ({"n_vecinos": 100, "ponderacion": "uniforme"}, np.nan),
+                                                                ({"n_vecinos": 1600, "ponderacion": "uniforme"}, 0.31)])]
+    resumen = tc.resumir_grilla(pd.DataFrame(filas))
+    assert resumen.loc[resumen["combinacion"] == 1, "diverge"].item()
+    elegida = resumen[resumen["elegida"]]
+    assert elegida["combinacion"].tolist() == [0] and elegida["en_borde"].item() == "n_vecinos"
+    assert tc.elegidas(resumen) == {("knn", "entrada", 1, None): {"n_vecinos": 25, "ponderacion": "uniforme"}}
+    assert tc.parametros_en_borde("gb_decaimiento", {"vida_media": None}) == ["vida_media"]
+    assert tc.parametros_en_borde("gb_decaimiento", {"vida_media": 4.0}) == []
+    assert tc.parametros_en_borde("xgboost", {"max_depth": 4}) == []
+
+
+def test_grilla_por_tecnica_y_semillas():
+    assert len(tc.grilla_tecnica("gb_cuantilico", "trayectoria", 1)) == 3 * len(mo.GRILLA_GB)
+    decaimiento = tc.grilla_tecnica("gb_decaimiento", "entrada", 4)
+    assert [g["vida_media"] for g in decaimiento] == list(tc.VIDAS_MEDIAS)
+    assert all(g["num_leaves"] == mo.HIPERPARAMETROS_GB[("entrada", 4)]["num_leaves"] for g in decaimiento)
+    assert tc.semillas_tecnica("arbol_decision") == () and len(tc.semillas_tecnica("random_forest")) == 3
+    assert tc.semillas_tecnica("gb_decaimiento") == mo.SEMILLAS_X_PRINCIPAL
+
+
+def test_perceptron_que_diverge_devuelve_nan(pares_h1, monkeypatch):
+    configuracion = _configuracion("perceptron")
+    train, _ = _fold(pares_h1, configuracion)
+
+    def diverge(*args):
+        raise ValueError("Solver produced non-finite parameter weights.")
+
+    monkeypatch.setattr(tc, "_epoca_perceptron", diverge)
+    tabla = tc.perdida_validacion_fold(train, configuracion, [dict(configuracion.hiperparametros)])
+    assert not np.isfinite(tabla["perdida_validacion"].iloc[0])
+    with pytest.raises(FloatingPointError):
+        tc.ajustar_tecnica(train, configuracion)
+
+
+def test_alerta_ponderada_con_pesos_uno_coincide_con_la_simple():
+    rng = np.random.default_rng(0)
+    y, puntaje = rng.normal(size=200), rng.normal(size=200)
+    simple = tc.metricas_alerta(y, puntaje, -1.0, fraccion=0.1)
+    ponderada = tc.metricas_alerta_ponderada(y, puntaje, -1.0, np.ones(200), fraccion=0.1)
+    assert ponderada["precision"] == pytest.approx(simple["precision"])
+    assert ponderada["captura"] == pytest.approx(simple["captura"])
+    doble = tc.metricas_alerta_ponderada(y, puntaje, -1.0, np.full(200, 2.0), fraccion=0.1)
+    assert doble == pytest.approx(ponderada)
+
+
+def test_hiperparametros_elegidos_cubren_todo_y_salen_de_la_grilla():
+    objetivos = ("trayectoria", "entrada", "permanencia")
+    tecnicas = [t for t in tc.GRILLAS if t != "gb_cuantilico"] + ["gb_decaimiento"]
+    for tecnica in set(tecnicas):
+        for objetivo in objetivos:
+            for h in (1, 4):
+                hiper = tc.HIPERPARAMETROS_TECNICA[(tecnica, objetivo, h)]
+                grilla = tc.grilla_tecnica(tecnica, objetivo, h)
+                if tecnica == "gb_decaimiento" and hiper["vida_media"] == 4.0:
+                    assert {**hiper, "vida_media": None} in grilla or hiper in grilla
+                else:
+                    assert hiper in grilla
+    for h in (1, 4):
+        grilla = tc.grilla_tecnica("gb_cuantilico", "trayectoria", h)
+        for q in tc.CUANTILES:
+            assert tc.HIPERPARAMETROS_CUANTILICO[("trayectoria", h, q)] in grilla

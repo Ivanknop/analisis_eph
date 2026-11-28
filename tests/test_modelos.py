@@ -545,3 +545,14 @@ def test_x_principal_coincide_con_su_version_y_lo_adoptado():
     assert mo.X_PRINCIPAL_ADOPTADO[("permanencia", 4)] == ()
     assert "aglomerado_t" in mo.columnas_x_principal("permanencia", 1)
     assert set(mo.COLUMNAS_AMPLIADAS_X) <= set(mo.columnas_x_principal("entrada", 4))
+
+
+@pytest.mark.parametrize("objetivo,penalizacion", [("trayectoria", "lasso"), ("trayectoria", "ridge"),
+                                                   ("entrada", "l1"), ("entrada", "l2")])
+def test_lineal_con_warm_start_elige_la_misma_fuerza_y_predice_casi_igual(pares_h1, objetivo, penalizacion):
+    train, test = mo.datos_fold(pares_h1, 2021, objetivo, "simetrica", "imputacion_excluye")
+    configuracion = _configuracion("lineal_regularizado", objetivo=objetivo, penalizacion=penalizacion)
+    frio = mo.entrenar_fold(train, configuracion)
+    caliente = mo.entrenar_fold(train, configuracion, warm_start_lineal=True)
+    assert caliente.info["fuerza"] == frio.info["fuerza"] and caliente.info["warm_start"]
+    assert np.max(np.abs(mo.predecir(caliente, test) - mo.predecir(frio, test))) < 1e-3
