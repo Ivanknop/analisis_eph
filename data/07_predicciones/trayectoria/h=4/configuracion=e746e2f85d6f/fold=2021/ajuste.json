@@ -1,0 +1,34 @@
+{
+  "n_final": 236718,
+  "anio_validacion": 2019,
+  "n_es": 200651,
+  "n_validacion": 16763,
+  "mejor_iteracion": 540.0,
+  "n_iteraciones_final": 637.0,
+  "perdida_validacion": 0.20572371503101314,
+  "por_semilla": [
+    {
+      "semilla": 20265110,
+      "mejor_iteracion": 540,
+      "n_iteraciones_final": 637,
+      "perdida_validacion": 0.20572371503101314
+    }
+  ],
+  "segundos_validacion": 14.594223737716675,
+  "n_columnas_matriz": 74,
+  "segundos": 30.168550968170166,
+  "hiperparametros": {
+    "colsample_bytree": 0.9,
+    "max_depth": 4,
+    "min_child_weight": 100
+  },
+  "avisos_convergencia": 0,
+  "aviso": "",
+  "segundos_prediccion": 0.17775273323059082,
+  "fraccion_historica_train": 0.7106176970065647,
+  "n_test_limpio": 15523,
+  "n_test_imputados": 0,
+  "commit_git": "9fc47cc",
+  "arbol_sucio": true,
+  "hash_diff": "2db6c7a2de9a423d"
+}

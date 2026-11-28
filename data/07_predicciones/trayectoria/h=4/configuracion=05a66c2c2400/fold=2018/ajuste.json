@@ -1,0 +1,17 @@
+{
+  "n_final": 181740,
+  "n_columnas_matriz": 74,
+  "segundos": 459.80226278305054,
+  "hiperparametros": {
+    "interactions": 0
+  },
+  "avisos_convergencia": 0,
+  "aviso": "",
+  "segundos_prediccion": 0.11663079261779785,
+  "fraccion_historica_train": 0.9255860019808517,
+  "n_test_limpio": 19304,
+  "n_test_imputados": 0,
+  "commit_git": "9fc47cc",
+  "arbol_sucio": true,
+  "hash_diff": "4d65ae540fe035de"
+}
