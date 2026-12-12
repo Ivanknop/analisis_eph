@@ -164,3 +164,19 @@ El holdout **confirma el ranking**; no reemplaza la elección del walk-forward.
   marcan solo con el IC.
 
 Versión del 2026-11-29, antes de abrir el holdout.
+
+## Desvío 2026-12-12: entrenamiento final del GB en el 13c
+
+Agregado antes de abrir el holdout (0 eventos `apertura_holdout`). No cambia ninguna configuración, hiperparámetro,
+X ni métrica de este protocolo; cambia dónde se entrena el GB final.
+
+- El GB de referencia (X_PRINCIPAL, K = 5 `SEMILLAS_X_PRINCIPAL`) se entrena una sola vez por (objetivo, h) en el
+  notebook `13c_shap_perfiles` (bloque E), con el procedimiento de "Entrenamiento final" de arriba, y se guarda en
+  `data/08_modelo_final/{objetivo}/h={h}/configuracion={id}/`: un `modelo_semilla=*.txt` por semilla y un
+  `ajuste.json` con `n_final`, el hash de las claves de par del train, el commit y la versión de LightGBM. El id es
+  el de la configuración del walk-forward (bloque D).
+- El 14 carga ese GB con `modelo_final.cargar_modelo_final`, que verifica el id, el hash del train y la versión de
+  LightGBM, y falla si algo no coincide. No lo reentrena.
+- El 14 entrena las otras cinco configuraciones (persistencia, decil, lineal regularizado, árbol y RF) bajo este
+  mismo protocolo. El RF final no se guarda.
+- El bloque E usa ese mismo GB final; en el holdout es solo descriptivo, como dice "Lo que no cambia la configuración".

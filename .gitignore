@@ -2,6 +2,7 @@ data/eph_cache/
 data/0[1-9]_*/**/*.parquet
 data/0[1-9][a-z]_*/**/*.parquet
 data/07_predicciones/**/*.txt
+data/08_modelo_final/**/*.txt
 data/meta/*.csv
 !data/meta/corridas.csv
 !data/meta/manifiesto_insumos.csv

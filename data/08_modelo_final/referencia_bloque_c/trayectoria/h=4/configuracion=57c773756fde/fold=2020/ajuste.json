@@ -1,0 +1,20 @@
+{
+  "anio_validacion": 2018,
+  "n_es": 181740,
+  "n_validacion": 19304,
+  "n_final": 219955,
+  "mejor_iteracion": 46,
+  "n_iteraciones_final": 56,
+  "perdida_validacion": 0.20928236289811586,
+  "segundos": 4.49019193649292,
+  "verificacion": {
+    "n_guardado": 14075,
+    "n_recalculado": 14075,
+    "n_comunes": 14075,
+    "max_abs_delta": 0.0,
+    "media_abs_delta": 0.0,
+    "tolerancia": 1e-09,
+    "reproduce": true
+  },
+  "lightgbm_version": "4.7.0"
+}
