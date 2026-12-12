@@ -1,7 +1,7 @@
 # analisis_eph
 
 TFI de la Especialización en Inteligencia de Datos (UNLP). Propuesta aprobada por los
-directores.
+directores: [`docs/TFI-Propuesta.md`](docs/TFI-Propuesta.md).
 
 ## Pregunta
 
@@ -56,7 +56,8 @@ Tests: `pytest tests/`
 ## Pipeline
 
 Las notebooks se corren en orden: cada una lee la capa que escribió la anterior (ver
-`scripts/regenerar.sh` para el orden exacto).
+`scripts/regenerar.sh` para el orden exacto: sin argumentos corre del 01 al 08; con `--modelos`
+agrega la Fase D, del 09 al 13, con las etapas registradas en `data/meta/corridas.csv`).
 
 | Notebook | Lee | Escribe |
 |---|---|---|
@@ -74,6 +75,16 @@ Las notebooks se corren en orden: cada una lee la capa que escribió la anterior
 | `06b_diagnosticos_trayectoria` | `data/05_trayectoria_distancia/` | CSV descriptivos (tendencia, regresión a la media, conteos train/holdout) |
 | `06d_diagnosticos_dos_universos` | `data/05_trayectoria_distancia/`, `data/02b_distancia_linea_pobreza/hogar/` | `dos_universos_*.csv` — 2003–2025 contra 2016–2025: conteos, líneas base, dispersión por era, sensibilidades |
 | `07_features` | `data/05_trayectoria_distancia/`, `data/02b_distancia_linea_pobreza/hogar/`, `data/02_nucleo/`, `data/01_armonizado/`, `data/03_panel/` | `data/06_features/{pares_h1,pares_h4}/` — matriz de predictores medidos en `t` o antes, una fila por par de 05 (misma clave, sin filtrar; el objetivo se une a 05 por la clave), `features_*.csv`, `resumen_06_features.csv`, `contexto_aglomerado_trimestre.csv`, `vivienda_distribuciones.csv` |
+| `05e_no_respuesta_cotas` | `data/01_armonizado/`, `data/02b_distancia_linea_pobreza/hogar/`, `data/05_trayectoria_distancia/` | `no_respuesta_cotas_*.csv` — cotas de ingreso declarado de los no declarantes, no escribe capas |
+| `05f_no_respuesta_propension_imputacion` | `data/01_armonizado/`, `data/02b_distancia_linea_pobreza/hogar/`, `data/05_trayectoria_distancia/` | `no_respuesta_{inventario,propension,imputacion}_*.csv` — propensión de respuesta e imputación de sensibilidad, no escribe capas |
+| `08_diseno_validacion` | `data/06_features/`, `data/05_trayectoria_distancia/` | `validacion_*.csv` — prevalencias, folds walk-forward y líneas base (sin abrir el holdout) |
+| `09_modelos_trayectoria` | `data/06_features/`, `data/05_trayectoria_distancia/` | `data/07_predicciones/trayectoria/`, `modelos_trayectoria_*.csv` — bloque A |
+| `10_modelos_entrada_permanencia` | ídem | `data/07_predicciones/{entrada,permanencia}/`, `modelos_entrada_permanencia_*.csv` — bloque A |
+| `11_experimento_no_respuesta` | ídem | `data/07_predicciones/`, `experimento_no_respuesta_*.csv` — bloque C |
+| `12_contribucion_predictores` | ídem | `data/07_predicciones/`, `contribucion_*.csv` — bloque D, fija X_PRINCIPAL |
+| `09b_otras_tecnicas` | ídem + referencia GB del 12 | `data/07_predicciones/`, `otras_tecnicas_*.csv` — bloque A' (técnicas del anexo) |
+| `09c_arbol_random_forest` | ídem + predicciones del 09b | `data/07_predicciones/`, `arbol_rf_*.csv` — completa árbol, RF y lineal del bloque A' reducido |
+| `13_comparacion_tecnicas` | `data/06_features/`, `data/05_trayectoria_distancia/`, `data/07_predicciones/` | `comparacion_tecnicas_*.csv`, `figuras/13_comparacion_tecnicas_folds_definitiva.png` — evaluación del bloque A' reducido (`docs/informe_bloque_a2_reducido.md`) |
 
 `notebooks/00_explorar.ipynb` es de solo lectura: arma vistas DuckDB sobre las capas ya
 escritas para explorar sin volver a correr el pipeline.
