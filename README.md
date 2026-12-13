@@ -81,6 +81,7 @@ agrega la Fase D, del 09 al 13, con las etapas registradas en `data/meta/corrida
 | `09_modelos_trayectoria` | `data/06_features/`, `data/05_trayectoria_distancia/` | `data/07_predicciones/trayectoria/`, `modelos_trayectoria_*.csv` — bloque A |
 | `10_modelos_entrada_permanencia` | ídem | `data/07_predicciones/{entrada,permanencia}/`, `modelos_entrada_permanencia_*.csv` — bloque A |
 | `11_experimento_no_respuesta` | ídem | `data/07_predicciones/`, `experimento_no_respuesta_*.csv` — bloque C |
+| `11b_gradiente_imputados` | `data/06_features/`, `data/05_trayectoria_distancia/`, `data/07_predicciones/` (GB `excluye`/`conserva` del 10 y `fraccion_max_0.5` del 11), `contribucion_banda_ruido_fold.csv` (banda K = 1 del 12: corre después del 12, como en `scripts/regenerar.sh`) | `gradiente_*.csv`, `figuras/11b_*.png` — pendiente del bloque C: gradiente del sesgo de permanencia según los ingresos imputados, contra IC y banda |
 | `12_contribucion_predictores` | ídem | `data/07_predicciones/`, `contribucion_*.csv` — bloque D, fija X_PRINCIPAL |
 | `09b_otras_tecnicas` | ídem + referencia GB del 12 | `data/07_predicciones/`, `otras_tecnicas_*.csv` — bloque A' (técnicas del anexo) |
 | `09c_arbol_random_forest` | ídem + predicciones del 09b | `data/07_predicciones/`, `arbol_rf_*.csv` — completa árbol, RF y lineal del bloque A' reducido |

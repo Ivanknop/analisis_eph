@@ -94,6 +94,8 @@ correr 09_modelos_trayectoria
 correr 10_modelos_entrada_permanencia
 correr 11_experimento_no_respuesta
 correr 12_contribucion_predictores
+GRADIENTE_ETAPAS='["evaluacion","banda","mecanismo","resumen"]' \
+    correr 11b_gradiente_imputados "(evaluacion, banda, mecanismo, resumen)"
 
 # Bloque A': grilla, folds y banda de cada técnica, después la evaluación.
 TECNICAS_09B='["arbol_decision","knn","random_forest","xgboost","perceptron","gb_cuantilico","gb_decaimiento","lineal_regularizado","ebm"]'
