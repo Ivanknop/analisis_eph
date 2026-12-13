@@ -69,6 +69,7 @@ CAPAS=(
     05_distancia_linea_pobreza
     05b_canastas_retropoladas
     05c_distancia_historica
+    05g_figura_serie_pobreza
     06_trayectorias_distancia
     06c_trayectorias_distancia_historica
     05d_no_respuesta_historica

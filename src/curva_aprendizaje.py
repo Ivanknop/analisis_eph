@@ -29,7 +29,6 @@ SEMILLA_SUBMUESTREO = 20261212
 FOLDS_SENSIBILIDAD = (2019, 2022)
 FRACCION_SENSIBILIDAD = 0.1
 MIN_FOLDS_REGLA = 3
-METRICAS_MENOR_ES_MEJOR = ("rmse", "log_loss")
 METRICAS_MAYOR_ES_MEJOR = ("auc_roc",)
 # La media predicha − observada con signo no tiene una dirección "mejor": un Δ negativo puede alejar la predicción
 # de la tasa. Se reporta sin marca; la calibración de nivel se marca con su valor absoluto.
@@ -59,7 +58,7 @@ def uniforme_vivienda(tabla: pd.DataFrame, extraccion: int, semilla: int = SEMIL
     """Uniforme en [0, 1) fijo por vivienda (`CLAVE_VIVIENDA`), semilla y extracción, igual en cualquier fold."""
     # Hash y no un generador: el valor de una vivienda no depende de qué otras están en la tabla,
     # así las muestras quedan anidadas entre fracciones y coinciden entre folds.
-    claves = tabla[va.CLAVE_VIVIENDA].astype(str).agg("|".join, axis=1)
+    claves = va.clave_texto(tabla, va.CLAVE_VIVIENDA)
     unicas = claves.unique()
     valores = {c: int.from_bytes(hashlib.sha256(f"{semilla}|{extraccion}|{c}".encode()).digest()[:8], "big") / 2**64
                for c in unicas}
@@ -252,18 +251,24 @@ def evaluar_fold(alineado: pd.DataFrame, variantes: list[str], objetivo_modelado
     return tabla
 
 
-def banda_k5(tabla_banda: pd.DataFrame, objetivo_modelado: str, h: int, anio_test: int, metrica: str) -> float:
-    """p95 de la banda de K = 5 del bloque D para el fold; en folds sin banda propia, la mayor de los que la tienen.
+def banda_bloque_d(tabla_banda: pd.DataFrame, objetivo_modelado: str, h: int, anio_test: int, metrica: str,
+                   k: int) -> float:
+    """p95 de la banda de K = `k` del bloque D para el fold; en folds sin banda propia, la mayor de los que la tienen.
     NaN si la métrica no tiene banda (media predicha en trayectoria)."""
     # La banda de |sesgo| reusa la del sesgo con signo: ||a| − |b|| ≤ |a − b|, así que la acota por arriba.
     if metrica == METRICA_SESGO_ABSOLUTO:
         metrica = METRICA_SESGO
     sub = tabla_banda[(tabla_banda["objetivo_modelado"] == objetivo_modelado) & (tabla_banda["h"] == h)
-                      & (tabla_banda["k"] == 5) & (tabla_banda["metrica"] == metrica)]
+                      & (tabla_banda["k"] == k) & (tabla_banda["metrica"] == metrica)]
     if sub.empty:
         return float("nan")
     propia = sub[sub["anio_test"] == anio_test]
     return float(propia["p95"].iloc[0]) if len(propia) else float(sub["p95"].max())
+
+
+def banda_k5(tabla_banda: pd.DataFrame, objetivo_modelado: str, h: int, anio_test: int, metrica: str) -> float:
+    """`banda_bloque_d` con K = 5 (la banda de X_PRINCIPAL)."""
+    return banda_bloque_d(tabla_banda, objetivo_modelado, h, anio_test, metrica, 5)
 
 
 def p95_extracciones(valores: list[float]) -> float:

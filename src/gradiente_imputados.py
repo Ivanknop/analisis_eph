@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 import constantes as cte
+import curva_aprendizaje as ca
 import modelos as mo
 import validacion as va
 
@@ -25,11 +26,10 @@ FOLDS_BANDA = {1: (2021, 2022), 4: (2020, 2021)}
 NIVELES_BANDA = ("excluye", "conserva")
 SEMILLAS_BANDA = mo.SEMILLAS_BLOQUE_D
 N_REP_BANDA = 500
-METRICA_SESGO = "diferencia_media_predicha"
-METRICA_SESGO_ABSOLUTO = "sesgo_nivel_absoluto"
+METRICA_SESGO = ca.METRICA_SESGO
+METRICA_SESGO_ABSOLUTO = ca.METRICA_SESGO_ABSOLUTO
 # Regla de adopción del bloque D: a lo sumo 2 folds en contra más allá de IC y banda.
 MAX_FOLDS_EN_CONTRA = 2
-PUNTAS = ("ninguna", "solo_t", "solo_th", "ambas")
 
 
 def configuraciones_niveles(objetivo_modelado: str, h: int) -> dict[str, mo.Configuracion]:
@@ -45,16 +45,11 @@ def configuraciones_banda(objetivo_modelado: str, h: int, nivel: str) -> list[mo
 
 def banda_k(tabla_banda: pd.DataFrame, objetivo_modelado: str, h: int, anio_test: int, metrica: str,
             k: int = 1) -> float:
-    """p95 de la banda del bloque D para el fold y K; sin banda propia, la mayor de los folds que la tienen."""
-    # La banda de |sesgo| reusa la del sesgo con signo, que la acota por arriba (||a| − |b|| ≤ |a − b|).
-    if metrica == METRICA_SESGO_ABSOLUTO:
-        metrica = METRICA_SESGO
-    sub = tabla_banda[(tabla_banda["objetivo_modelado"] == objetivo_modelado) & (tabla_banda["h"] == h)
-                      & (tabla_banda["k"] == k) & (tabla_banda["metrica"] == metrica)]
-    if sub.empty:
+    """`curva_aprendizaje.banda_bloque_d`, con error si la métrica no tiene banda (acá siempre tiene que haberla)."""
+    banda = ca.banda_bloque_d(tabla_banda, objetivo_modelado, h, anio_test, metrica, k)
+    if math.isnan(banda):
         raise ValueError(f"sin banda del bloque D para {objetivo_modelado} h={h} {metrica} k={k}")
-    propia = sub[sub["anio_test"] == anio_test]
-    return float(propia["p95"].iloc[0]) if len(propia) else float(sub["p95"].max())
+    return banda
 
 
 def p95_semillas(predicciones: np.ndarray, y: np.ndarray, objetivo_modelado: str, anio_test: int) -> float:

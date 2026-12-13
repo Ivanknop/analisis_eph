@@ -1,0 +1,14 @@
+{
+  "fuentes": {
+    "cuadros_informe_pobreza_09_26.xls": {
+      "url": "https://www.indec.gob.ar/ftp/cuadros/sociedad/cuadros_informe_pobreza_09_26.xls",
+      "pagina": "https://www.indec.gob.ar/indec/web/Nivel4-Tema-4-46-152",
+      "titulo_en_la_pagina": "Cuadros de pobreza e indigencia en 31 aglomerados urbanos. Segundo semestre de 2016 a primer semestre de 2026",
+      "descargado_utc": "2026-12-13T15:46:24Z",
+      "sha256": "d6fe78610628a8c3c4397d9fb2ce35da98b458dff4af2c78ec9e70208bdaea59",
+      "bytes": 399360,
+      "cuadro_usado": "Cuadro 1. Pobreza e indigencia. Total 31 aglomerados urbanos (hogares y personas, 2S-2016 a 1S-2026)",
+      "nota": "Se usan 2S-2016 a 2S-2025 (el 1S-2026 lleva asterisco y queda fuera del rango de la EPH cacheada). Notas del propio cuadro: 2S-2019 sin Gran Resistencia y 2S-2020 sin Ushuaia-Río Grande. Los valores de 2S-2016, 2S-2024 y 1S-2025 coinciden con los cargados a mano en el notebook 05 (OFICIAL)."
+    }
+  }
+}

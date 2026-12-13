@@ -149,8 +149,7 @@ def tramos_valor(serie_train: pd.Series) -> dict:
 def asignar_tramo(serie: pd.Series, regla: dict) -> pd.Series:
     """Etiqueta de tramo de cada valor según `regla` (`tramos_valor`); `SIN_DATO` si falta."""
     if regla["tipo"] == "nivel":
-        etiquetas = serie.astype("object").map(lambda v: SIN_DATO if pd.isna(v) else str(v))
-        return etiquetas
+        return serie.astype("object").map(lambda v: SIN_DATO if pd.isna(v) else str(v))
     bordes = [-np.inf, *regla["bordes"], np.inf]
     nombres = [f"q{i + 1}[{_fmt(bordes[i])},{_fmt(bordes[i + 1])})" for i in range(len(bordes) - 1)]
     tramo = pd.cut(serie.astype(float), bordes, labels=nombres, right=False)

@@ -417,3 +417,11 @@ def test_folds_reales(h, esperado_amplio, esperado_2016):
     regular = va.generar_folds(pares[ue.en_universo(pares, "universo_2016_2025")], h)
     assert amplio["anio_test"].tolist() == esperado_amplio
     assert regular["anio_test"].tolist() == esperado_2016
+
+
+def test_clave_texto_igual_a_unir_fila_por_fila():
+    tabla = pd.DataFrame({"CODUSU": pd.array(["A", "B", "C"], dtype="string"),
+                          "NRO_HOGAR_t": pd.array([1, 2, 1], dtype="Int16"), "ANO4_t": [2010, 2011, 2012]})
+    columnas = ["CODUSU", "NRO_HOGAR_t", "ANO4_t"]
+    esperado = tabla[columnas].astype(str).agg("|".join, axis=1)
+    assert va.clave_texto(tabla, columnas).tolist() == esperado.tolist()

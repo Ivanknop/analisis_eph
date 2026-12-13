@@ -57,6 +57,15 @@ class FugaHoldoutError(RuntimeError):
     """Filas del holdout o del embargo en una función que solo admite train."""
 
 
+def clave_texto(tabla: pd.DataFrame, columnas: list[str]) -> pd.Series:
+    """Valores de `columnas` como texto unidos con `|`, una cadena por fila (claves de vivienda o de par)."""
+    # Columna por columna y no `agg("|".join, axis=1)`: mismas cadenas, ~80 veces más rápido.
+    clave = tabla[columnas[0]].astype(str)
+    for columna in columnas[1:]:
+        clave = clave + "|" + tabla[columna].astype(str)
+    return clave
+
+
 def indice_trimestre(anio: pd.Series, trimestre: pd.Series) -> pd.Series:
     """`anio * 4 + trimestre - 1` como `int64`."""
     return anio.astype("int64") * 4 + trimestre.astype("int64") - 1

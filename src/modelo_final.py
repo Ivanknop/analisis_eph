@@ -62,7 +62,7 @@ def train_final(pares: pd.DataFrame, configuracion: mo.Configuracion,
 
 def hash_train(train: pd.DataFrame) -> str:
     """SHA-256 de las claves de par (`CLAVE_PAR`) del train, ordenadas: no depende del orden de filas."""
-    claves = train[CLAVE_PAR].astype(str).agg("|".join, axis=1).sort_values()
+    claves = va.clave_texto(train, CLAVE_PAR).sort_values()
     return hashlib.sha256("\n".join(claves).encode()).hexdigest()
 
 
@@ -124,7 +124,8 @@ def entrenar_y_guardar_final(pares: pd.DataFrame, configuracion: mo.Configuracio
     delta_recarga = max(float(np.max(np.abs(a.predict(x) - b.predict(x)))) for a, b in zip(boosters, recargados))
     if delta_recarga != 0:
         raise ModeloFinalError(f"los modelos guardados no reproducen al recargarlos (max |Δ| = {delta_recarga:.2e})")
-    ajuste = {**modelo.info, "universo": universo, "hash_train": huella, "n_train": len(train), "control_recarga_max_delta": delta_recarga,
+    ajuste = {**modelo.info, "universo": universo, "hash_train": huella, "n_train": len(train),
+              "control_recarga_max_delta": delta_recarga,
               "ultimo_destino_train": va.INDICE_ULTIMO_DESTINO_TRAIN,
               "fraccion_historica_train": float((train["era"] == "historica").mean()),
               "lightgbm_version": lgb.__version__, "num_threads": mo.PARAMETROS_GB_FIJOS["num_threads"],

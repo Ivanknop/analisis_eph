@@ -32,5 +32,4 @@ CLAUDE.md
 .ipynb_checkpoints/
 .env
 .venv/
-figuras/
 tfi_contexto/
