@@ -180,3 +180,22 @@ X ni métrica de este protocolo; cambia dónde se entrena el GB final.
 - El 14 entrena las otras cinco configuraciones (persistencia, decil, lineal regularizado, árbol y RF) bajo este
   mismo protocolo. El RF final no se guarda.
 - El bloque E usa ese mismo GB final; en el holdout es solo descriptivo, como dice "Lo que no cambia la configuración".
+
+## Desvío 2026-12-12: lectura descriptiva del universo 2016+ en el 14
+
+Decidido antes de abrir el holdout y antes de correr el bloque B (13b).
+
+- El 14 evalúa además, como lectura descriptiva, dos configuraciones entrenadas solo con el universo 2016+ (origen
+  ≥ 2016, destino ≤ 2022T4):
+  - el GB de X_PRINCIPAL con K = 5, con el mismo procedimiento de "Entrenamiento final";
+  - el decil de `ratio_linea_pobreza_t`.
+- El GB de U1 lo entrena y lo guarda el 13b en `data/08_modelo_final/universo_2016/{objetivo}/h={h}/configuracion={id}/`.
+  El 14 lo carga con `modelo_final.cargar_modelo_final(..., universo="universo_2016_2025")`, que verifica id,
+  universo, `hash_train` y versión de LightGBM, y no lo reentrena. El decil de U1 lo ajusta el 14.
+- Se reportan las mismas métricas que para las seis configuraciones, sobre las mismas filas del holdout, y el
+  contraste pareado contra el GB de 2003–2025 con su IC.
+- No cambia nada de lo anterior: ni las seis configuraciones, ni el ranking (que sigue siendo entre ellas, con el
+  universo 2003–2025), ni el train final, ni las métricas principales, ni el candado. Las dos configuraciones de U1
+  no entran en ninguna elección.
+- La comparación de universos con modelos tiene dos partes: los folds comparables del bloque B
+  (`docs/informe_bloque_b.md`) y esta lectura del holdout. Ninguna de las dos es criterio de adopción.

@@ -83,6 +83,47 @@ def test_cargar_final_falla_si_cambia_el_train_la_version_o_el_id(pares_h1, tmp_
         mf.cargar_modelo_final(tmp_path, _configuracion(semillas=(13, 14)), pares_h1)
 
 
+def test_train_final_universo_2016_filtra_origen_y_cambia_id(pares_h1):
+    configuracion = _configuracion()
+    completo = mf.train_final(pares_h1, configuracion)
+    u1 = mf.train_final(pares_h1, configuracion, "universo_2016_2025")
+    assert (u1["ANO4_t"] >= 2016).all() and 0 < len(u1) < len(completo)
+    assert set(u1.index) <= set(completo.index)
+    assert mf.id_final(configuracion) == mo.id_configuracion(configuracion)
+    assert mf.id_final(configuracion, "universo_2016_2025") != mo.id_configuracion(configuracion)
+    with pytest.raises(ValueError):
+        mf.train_final(pares_h1, configuracion, "universo_1990")
+
+
+def test_guardar_y_cargar_final_por_universo(pares_h1, tmp_path):
+    configuracion = _configuracion()
+    mf.entrenar_y_guardar_final(pares_h1, configuracion, tmp_path, Path("."), "test", universo="universo_2016_2025")
+    directorio = mf.directorio_final(tmp_path, configuracion, "universo_2016_2025")
+    manifest = json.loads((directorio / "manifest.json").read_text())
+    ajuste = json.loads((directorio / "ajuste.json").read_text())
+    assert manifest["parametros"]["universo"] == ajuste["universo"] == "universo_2016_2025"
+    assert manifest["configuracion_id"] == mf.id_final(configuracion, "universo_2016_2025")
+    modelo = mf.cargar_modelo_final(tmp_path, configuracion, pares_h1, universo="universo_2016_2025")
+    train = mf.train_final(pares_h1, configuracion, "universo_2016_2025")
+    assert ajuste["hash_train"] == mf.hash_train(train) and modelo.info["n_train"] == len(train)
+    with pytest.raises(mf.ModeloFinalError):
+        mf.cargar_modelo_final(tmp_path, configuracion, pares_h1)
+    ruta = directorio / "ajuste.json"
+    ruta.write_text(json.dumps({**ajuste, "universo": "universo_2003_2025"}))
+    with pytest.raises(mf.ModeloFinalError):
+        mf.cargar_modelo_final(tmp_path, configuracion, pares_h1, universo="universo_2016_2025")
+
+
+def test_cargar_final_sin_universo_en_ajuste_es_el_por_defecto(pares_h1, tmp_path):
+    configuracion = _configuracion()
+    mf.entrenar_y_guardar_final(pares_h1, configuracion, tmp_path, Path("."), "test")
+    ruta = mf.directorio_final(tmp_path, configuracion) / "ajuste.json"
+    ajuste = json.loads(ruta.read_text())
+    ajuste.pop("universo")
+    ruta.write_text(json.dumps(ajuste))
+    mf.cargar_modelo_final(tmp_path, configuracion, pares_h1)
+
+
 def test_configuracion_desde_manifest_reproduce_el_id():
     configuracion = _configuracion(semillas=())
     manifest = {"configuracion_id": mo.id_configuracion(configuracion), "parametros": configuracion.parametros()}

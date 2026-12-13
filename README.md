@@ -85,6 +85,7 @@ agrega la Fase D, del 09 al 13, con las etapas registradas en `data/meta/corrida
 | `09b_otras_tecnicas` | ídem + referencia GB del 12 | `data/07_predicciones/`, `otras_tecnicas_*.csv` — bloque A' (técnicas del anexo) |
 | `09c_arbol_random_forest` | ídem + predicciones del 09b | `data/07_predicciones/`, `arbol_rf_*.csv` — completa árbol, RF y lineal del bloque A' reducido |
 | `13_comparacion_tecnicas` | `data/06_features/`, `data/05_trayectoria_distancia/`, `data/07_predicciones/` | `comparacion_tecnicas_*.csv`, `figuras/13_comparacion_tecnicas_folds_definitiva.png` — evaluación del bloque A' reducido (`docs/informe_bloque_a2_reducido.md`) |
+| `13b_universo_curva_aprendizaje` | `data/06_features/`, `data/05_trayectoria_distancia/`, `data/07_predicciones/` (GB de X_PRINCIPAL del 12) | `data/07_predicciones/`, `data/08_modelo_final/universo_2016/`, `curva_*.csv`, `figuras/13b_*.png` — bloque B: universo 2016+ contra 2003–2025 y curva de aprendizaje (`docs/informe_bloque_b.md`) |
 | `13c_shap_perfiles` | `data/06_features/`, `data/05_trayectoria_distancia/`, `data/07_predicciones/` (boosters del 11 y del 12) | `data/08_modelo_final/` (GB final y referencias del bloque C reentrenadas), `shap_*.csv`, `figuras/13c_*.png` — bloque E: SHAP, estabilidad y perfiles (`docs/informe_bloque_e.md`) |
 
 `notebooks/00_explorar.ipynb` es de solo lectura: arma vistas DuckDB sobre las capas ya

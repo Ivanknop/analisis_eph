@@ -108,6 +108,8 @@ BLOQUE_A2_TECNICAS="$TECNICAS_09B" BLOQUE_A2_ETAPAS='["evaluacion"]' \
 ARBOL_RF_ETAPAS='["control_k3","rf_semillas","banda_rf_k5","grilla_arbol","grilla_arbol_profunda","folds_arbol","costo_rf_sin_tope","rf_sin_tope","lineal_todos","fuerzas_lineal","grilla_rf_hoja"]' \
     correr 09c_arbol_random_forest "(todas las etapas)"
 correr 13_comparacion_tecnicas
+BLOQUE_B_ETAPAS='["universo","curva","sensibilidad_hiper","final_u1","evaluacion"]' \
+    correr 13b_universo_curva_aprendizaje "(universo, curva, sensibilidad, final U1, evaluacion)"
 correr 13c_shap_perfiles
 
 echo "Pipeline completo (01 a 13c). El holdout sigue cerrado."

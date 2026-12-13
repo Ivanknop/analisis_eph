@@ -11,7 +11,9 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
+import constantes as cte
 import modelos as mo
+import universo_entrenamiento as ue
 import validacion as va
 from features import CLAVE_PAR
 
@@ -22,6 +24,7 @@ SUBCARPETA_REFERENCIAS = "referencia_bloque_c"
 # redondeada a ~6e-8 relativo, y las variaciones simétricas llegan a |2|, así que 1e-6.
 TOLERANCIA_REPRODUCCION = {"double": 1e-9, "float": 1e-6}
 FRACCION_RIESGO = 0.1
+UNIVERSO_POR_DEFECTO = "universo_2003_2025"
 
 
 class ModeloFinalError(RuntimeError):
@@ -33,12 +36,21 @@ def _escribir_json(ruta: Path, contenido: dict) -> None:
     ruta.write_text(json.dumps(contenido, indent=2, ensure_ascii=False, default=str) + "\n")
 
 
+def _exigir_universo(universo: str) -> None:
+    if universo not in cte.UNIVERSOS:
+        raise ValueError(f"universo desconocido: {universo}")
+
+
 @va.solo_train
-def train_final(pares: pd.DataFrame, configuracion: mo.Configuracion) -> pd.DataFrame:
-    """Train final de `configuracion`: destino ≤ 2022T4 (rol `train` del año del holdout),
-    población del objetivo, criterio de imputación y sin `aglomerados_fuera_train`."""
+def train_final(pares: pd.DataFrame, configuracion: mo.Configuracion,
+                universo: str = UNIVERSO_POR_DEFECTO) -> pd.DataFrame:
+    """Train final de `configuracion` en `universo`: destino ≤ 2022T4 (rol `train` del año del
+    holdout), origen en el universo, población del objetivo, criterio de imputación y sin
+    `aglomerados_fuera_train`."""
+    _exigir_universo(universo)
     rol = va.asignar_fold(pares, ANIO_FINAL)
-    train = pares[(rol == "train") & va.poblacion_objetivo(pares, configuracion.objetivo_modelado)
+    train = pares[(rol == "train") & ue.en_universo(pares, universo)
+                  & va.poblacion_objetivo(pares, configuracion.objetivo_modelado)
                   & va.mascara_train(pares, configuracion.variable, configuracion.criterio_imputacion)]
     if configuracion.aglomerados_fuera_train:
         train = train[~train["AGLOMERADO_t"].astype(int).isin(configuracion.aglomerados_fuera_train)]
@@ -54,10 +66,24 @@ def hash_train(train: pd.DataFrame) -> str:
     return hashlib.sha256("\n".join(claves).encode()).hexdigest()
 
 
-def directorio_final(raiz: Path, configuracion: mo.Configuracion) -> Path:
-    """`raiz/{objetivo}/h={h}/configuracion={id}/`."""
+def parametros_final(configuracion: mo.Configuracion, universo: str = UNIVERSO_POR_DEFECTO) -> dict:
+    """Parámetros de `configuracion` con `universo` (los de `Configuracion.parametros` tienen el universo fijo)."""
+    _exigir_universo(universo)
+    return {**configuracion.parametros(), "universo": universo}
+
+
+def id_final(configuracion: mo.Configuracion, universo: str = UNIVERSO_POR_DEFECTO) -> str:
+    """Id del modelo final: el de `configuracion` en el universo por defecto; con otro universo, el hash
+    de `parametros_final`, para que no comparta id con el modelo de 2003–2025."""
+    if universo == UNIVERSO_POR_DEFECTO:
+        return mo.id_configuracion(configuracion)
+    return va.id_parametros(parametros_final(configuracion, universo))
+
+
+def directorio_final(raiz: Path, configuracion: mo.Configuracion, universo: str = UNIVERSO_POR_DEFECTO) -> Path:
+    """`raiz/{objetivo}/h={h}/configuracion={id_final}/`."""
     return (Path(raiz) / configuracion.objetivo_modelado / f"h={configuracion.h}"
-            / f"configuracion={mo.id_configuracion(configuracion)}")
+            / f"configuracion={id_final(configuracion, universo)}")
 
 
 def _rutas_modelos(directorio: Path, configuracion: mo.Configuracion) -> list[Path]:
@@ -67,14 +93,14 @@ def _rutas_modelos(directorio: Path, configuracion: mo.Configuracion) -> list[Pa
 
 
 def entrenar_y_guardar_final(pares: pd.DataFrame, configuracion: mo.Configuracion, raiz: Path, repo: Path,
-                             notebook_origen: str) -> dict:
+                             notebook_origen: str, universo: str = UNIVERSO_POR_DEFECTO) -> dict:
     """Entrena el GB final (`modelos.entrenar_fold` sobre `train_final`) y lo guarda; si ya
     está con el mismo `hash_train` lo reusa, y si el hash difiere falla sin pisarlo."""
     if configuracion.tecnica != "gradient_boosting":
         raise ValueError("el modelo final guardado es solo de gradient boosting")
-    train = train_final(pares, configuracion)
+    train = train_final(pares, configuracion, universo)
     huella = hash_train(train)
-    directorio = directorio_final(raiz, configuracion)
+    directorio = directorio_final(raiz, configuracion, universo)
     ruta_ajuste = directorio / "ajuste.json"
     if ruta_ajuste.exists():
         previo = json.loads(ruta_ajuste.read_text())
@@ -88,7 +114,7 @@ def entrenar_y_guardar_final(pares: pd.DataFrame, configuracion: mo.Configuracio
     directorio.mkdir(parents=True, exist_ok=True)
     estado_git = va.estado_arbol_git(repo)
     _escribir_json(directorio / "manifest.json",
-                   {**va.manifest_configuracion(configuracion.parametros(), repo, notebook_origen,
+                   {**va.manifest_configuracion(parametros_final(configuracion, universo), repo, notebook_origen,
                                                 configuracion.nombre), "capa": "08_modelo_final"})
     boosters = modelo.estimador if isinstance(modelo.estimador, list) else [modelo.estimador]
     for ruta, booster in zip(_rutas_modelos(directorio, configuracion), boosters):
@@ -98,7 +124,7 @@ def entrenar_y_guardar_final(pares: pd.DataFrame, configuracion: mo.Configuracio
     delta_recarga = max(float(np.max(np.abs(a.predict(x) - b.predict(x)))) for a, b in zip(boosters, recargados))
     if delta_recarga != 0:
         raise ModeloFinalError(f"los modelos guardados no reproducen al recargarlos (max |Δ| = {delta_recarga:.2e})")
-    ajuste = {**modelo.info, "hash_train": huella, "n_train": len(train), "control_recarga_max_delta": delta_recarga,
+    ajuste = {**modelo.info, "universo": universo, "hash_train": huella, "n_train": len(train), "control_recarga_max_delta": delta_recarga,
               "ultimo_destino_train": va.INDICE_ULTIMO_DESTINO_TRAIN,
               "fraccion_historica_train": float((train["era"] == "historica").mean()),
               "lightgbm_version": lgb.__version__, "num_threads": mo.PARAMETROS_GB_FIJOS["num_threads"],
@@ -107,17 +133,21 @@ def entrenar_y_guardar_final(pares: pd.DataFrame, configuracion: mo.Configuracio
     return {**ajuste, "reanudado": False}
 
 
-def cargar_modelo_final(raiz: Path, configuracion: mo.Configuracion, pares: pd.DataFrame) -> mo.ModeloAjustado:
-    """GB final guardado, verificado contra el id de `configuracion`, el hash del train
-    recalculado sobre `pares` y la versión de LightGBM. `ModeloFinalError` si algo difiere."""
-    directorio = directorio_final(raiz, configuracion)
+def cargar_modelo_final(raiz: Path, configuracion: mo.Configuracion, pares: pd.DataFrame,
+                        universo: str = UNIVERSO_POR_DEFECTO) -> mo.ModeloAjustado:
+    """GB final guardado, verificado contra el id y el universo, el hash del train recalculado
+    sobre `pares` y la versión de LightGBM. `ModeloFinalError` si algo difiere."""
+    directorio = directorio_final(raiz, configuracion, universo)
     if not (directorio / "ajuste.json").exists():
         raise ModeloFinalError(f"{directorio}: no hay modelo final")
     manifest = json.loads((directorio / "manifest.json").read_text())
     ajuste = json.loads((directorio / "ajuste.json").read_text())
-    if manifest["configuracion_id"] != mo.id_configuracion(configuracion):
+    if manifest["configuracion_id"] != id_final(configuracion, universo):
         raise ModeloFinalError("el id del manifest no coincide con la configuración")
-    if ajuste["hash_train"] != hash_train(train_final(pares, configuracion)):
+    # Los modelos del 13c se guardaron antes de que `ajuste.json` registrara el universo.
+    if ajuste.get("universo", UNIVERSO_POR_DEFECTO) != universo:
+        raise ModeloFinalError(f"el modelo final es del universo {ajuste.get('universo')}, no de {universo}")
+    if ajuste["hash_train"] != hash_train(train_final(pares, configuracion, universo)):
         raise ModeloFinalError("el train recalculado no coincide con el del modelo final")
     if ajuste["lightgbm_version"] != lgb.__version__:
         raise ModeloFinalError(f"LightGBM {lgb.__version__} contra {ajuste['lightgbm_version']} del modelo final")

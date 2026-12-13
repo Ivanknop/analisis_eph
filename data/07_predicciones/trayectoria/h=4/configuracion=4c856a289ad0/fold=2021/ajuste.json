@@ -1,0 +1,48 @@
+{
+  "anio_validacion": 2019,
+  "n_es": 58003,
+  "n_validacion": 4772,
+  "n_final": 68503,
+  "mejor_iteracion": 296.8,
+  "n_iteraciones_final": 350.4,
+  "perdida_validacion": 0.19728913460624992,
+  "por_semilla": [
+    {
+      "semilla": 20262110,
+      "mejor_iteracion": 411,
+      "n_iteraciones_final": 485,
+      "perdida_validacion": 0.19675926991418904
+    },
+    {
+      "semilla": 20263110,
+      "mejor_iteracion": 278,
+      "n_iteraciones_final": 328,
+      "perdida_validacion": 0.19690735402904597
+    },
+    {
+      "semilla": 20264110,
+      "mejor_iteracion": 255,
+      "n_iteraciones_final": 301,
+      "perdida_validacion": 0.19652867851984177
+    },
+    {
+      "semilla": 20265110,
+      "mejor_iteracion": 248,
+      "n_iteraciones_final": 293,
+      "perdida_validacion": 0.1979624444997662
+    },
+    {
+      "semilla": 20266110,
+      "mejor_iteracion": 292,
+      "n_iteraciones_final": 345,
+      "perdida_validacion": 0.19828792606840667
+    }
+  ],
+  "segundos": 18.665395975112915,
+  "n_train": 68503,
+  "fraccion_historica_train": 0.7100418959753587,
+  "n_test_limpio": 15523,
+  "commit_git": "aa40175",
+  "arbol_sucio": true,
+  "hash_diff": "77866ba57df9f03b"
+}
